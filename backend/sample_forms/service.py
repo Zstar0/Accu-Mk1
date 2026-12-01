@@ -62,6 +62,8 @@ def apply_ordered_form(db: Session, row: LimsSample, meta: dict) -> None:
                 form_id = int(str(raw_id).strip())
             except ValueError:
                 pass
+        if form_id is not None and not 0 < form_id < 2**31:  # out of INTEGER range
+            form_id = None
         form = db.get(LimsSampleForm, form_id) if form_id is not None else None
         if form is not None and form.active:
             row.sample_form_id = form.id

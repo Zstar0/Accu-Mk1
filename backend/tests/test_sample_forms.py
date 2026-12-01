@@ -438,7 +438,7 @@ def test_signal_meta_sample_form_id_is_honoured_on_create(db, forms):
     assert as_text.sample_form_id == forms["nasal"].id
 
 
-@pytest.mark.parametrize("bad", ["retired", 9999, "abc", True, 1.5, [1]])
+@pytest.mark.parametrize("bad", ["retired", 9999, "abc", True, 1.5, [1], 10**20, -1])
 def test_signal_meta_bad_sample_form_id_falls_back_to_default(db, forms, caplog, bad):
     raw = forms["retired"].id if bad == "retired" else bad
     with caplog.at_level("WARNING", logger="sample_forms.service"):
@@ -479,6 +479,22 @@ def test_retest_keeps_original_form_over_meta_form(db, forms):
     retest = _peptide(db, "P-2", "AR_UID_2", RetestOfSampleId=original.sample_id,
                       SampleFormId=forms["pen"].id)
     assert retest.sample_form_id == forms["nasal"].id
+
+
+def test_liquid_volume_survives_both_sample_page_http_routes(client, db, forms, monkeypatch):
+    """Both reads go through a response_model, which drops undeclared keys."""
+    _peptide(db, SampleFormId=forms["pen"].id, LiquidVolumeMl="3")
+    db.commit()
+    r = client.get("/registry/sample/P-2001/details")
+    assert r.status_code == 200, r.text
+    assert r.json()["liquid_volume_ml"] == 3.0
+    monkeypatch.setattr(main, "SENAITE_URL", "http://senaite.test")
+    monkeypatch.setattr(main, "_senaite_lookup_cache", {
+        "P-2001": (time.time(), SenaiteLookupResult(sample_id="P-2001", analytes=[])),
+    })
+    r = client.get("/wizard/senaite/lookup", params={"id": "P-2001", "no_cache": "false"})
+    assert r.status_code == 200, r.text
+    assert r.json()["liquid_volume_ml"] == 3.0
 
 
 def test_native_details_carries_liquid_volume(db, forms):
