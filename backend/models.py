@@ -1427,6 +1427,9 @@ class LimsSample(Base):
     sample_form_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("lims_sample_forms.id"), nullable=True
     )
+    # Liquid quantity in mL the customer declared on the website order form.
+    # Written at signal create only (sample_forms.service.apply_ordered_form).
+    liquid_volume_ml: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3), nullable=True)
     external_lims_system: Mapped[Optional[str]] = mapped_column(String(50), default="senaite")
     client_id: Mapped[Optional[str]] = mapped_column(String(100))
     client_uid: Mapped[Optional[str]] = mapped_column(String(100))
@@ -2113,6 +2116,9 @@ class LimsSampleForm(Base):
     # A key into the frontend icon set (sample_forms.routes.FormIcon); NULL
     # draws the generic icon. No CHECK, so a new icon is a code-only change.
     icon: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    # The website order form asks the customer for a liquid quantity (mL).
+    asks_liquid_volume: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow

@@ -17907,7 +17907,10 @@ def _attach_sample_form(db: Session, result, row: Optional[LimsSample]) -> None:
     from sample_forms.service import form_payload
     shown = (result.get("declared_weight_mg") if isinstance(result, dict)
              else getattr(result, "declared_weight_mg", None))
-    payload = {**form_payload(db, row), **declared_payload(db, row, shown)}
+    payload = {**form_payload(db, row), **declared_payload(db, row, shown),
+               "liquid_volume_ml": (float(row.liquid_volume_ml)
+                                    if row is not None and row.liquid_volume_ml is not None
+                                    else None)}
     if isinstance(result, dict):
         result.update(payload)
         return
@@ -27030,6 +27033,47 @@ def s2s_peptides(
             analyte_class=p.analyte_class or "peptide",
             display_aliases=p.display_aliases, hplc_aliases=p.hplc_aliases,
         ) for p in rows],
+        generated_at=datetime.utcnow().isoformat() + "Z",
+    )
+
+
+class S2SSampleForm(BaseModel):
+    id: int
+    name: str
+    route: str
+    icon: Optional[str] = None
+    is_default: bool
+    sort_order: int
+    asks_liquid_volume: bool
+
+
+class S2SSampleFormList(BaseModel):
+    forms: list[S2SSampleForm]
+    generated_at: str
+
+
+@app.get("/s2s/sample-forms", response_model=S2SSampleFormList)
+def s2s_sample_forms(
+    db: Session = Depends(get_db),
+    _: None = Depends(require_internal_service_token),
+):
+    """Sample Forms for the website order form (via the Integration Service):
+    the customer picks one, and the chosen id comes back on the registry
+    signal as meta SampleFormId. ACTIVE forms only, unlike /s2s/peptides: a
+    retired form must not be orderable, and what the lab edits in Settings is
+    what the site shows. Ordered sort_order, id. Every field is declared
+    because response_model silently drops undeclared keys."""
+    from models import LimsSampleForm
+    rows = db.execute(
+        select(LimsSampleForm).where(LimsSampleForm.active.is_(True))
+        .order_by(LimsSampleForm.sort_order, LimsSampleForm.id)
+    ).scalars().all()
+    return S2SSampleFormList(
+        forms=[S2SSampleForm(
+            id=f.id, name=f.name, route=f.route, icon=f.icon,
+            is_default=bool(f.is_default), sort_order=f.sort_order,
+            asks_liquid_volume=bool(f.asks_liquid_volume),
+        ) for f in rows],
         generated_at=datetime.utcnow().isoformat() + "Z",
     )
 

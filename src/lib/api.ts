@@ -4591,6 +4591,8 @@ export interface SenaiteLookupResult {
   sample_form_id?: number | null
   sample_form_name?: string | null
   sample_form_eligible?: boolean
+  /** Liquid quantity (mL) the customer declared on the website order form. */
+  liquid_volume_ml?: number | null
   /** Task 5: which LIMS owns this sample's canonical record — 'mk1' = native-
    *  born (Analytes card switches to Relabel-only mode); 'senaite' = legacy.
    *  Null when unresolved. */

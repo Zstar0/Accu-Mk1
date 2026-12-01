@@ -105,6 +105,7 @@ _MK1_FIELD_SOURCES: dict[str, str] = {
     "sample_form_id": "mk1",
     "sample_form_name": "mk1",
     "sample_form_eligible": "mk1",
+    "liquid_volume_ml": "mk1",
     "declared_unit": "mk1",
     "declared_prep_mg": "mk1",
 }
@@ -370,5 +371,7 @@ def build_native_details(db: Session, sample_id: str) -> RegistrySampleReadResul
         priority=(lambda e: e.as_dict() if e else None)(
             load_effective_safe(db, sample_pks=[row.id])[0].get(row.id)),
         **form_payload(db, row),
+        liquid_volume_ml=(float(row.liquid_volume_ml)
+                          if row.liquid_volume_ml is not None else None),
         **declared_payload(db, row),
     )

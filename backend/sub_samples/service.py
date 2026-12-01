@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 from models import (LimsAnalysis, LimsSample, LimsSampleRemark, LimsSubSample,
                     LimsSubSampleEvent, SamplePriority, User, Worksheet,
                     WorksheetItem)
-from sample_forms.service import apply_default_form, copy_form_from_original, is_form_eligible
+from sample_forms.service import (apply_default_form, apply_ordered_form, copy_form_from_original,
+                                  is_form_eligible)
 from sub_samples import native
 from sub_samples import senaite
 from sub_samples.native_id import mint_native_id
@@ -167,6 +168,9 @@ def _create_sample_row(db: Session, parent_sample_id: str, meta: dict) -> LimsSa
         container_mode=meta.get("review_state") in _PRE_RECEIVED_STATES,
     )
     _populate_basic_info(row, meta)
+    # The customer's order-form pick (SampleFormId / LiquidVolumeMl) first, so
+    # the default below only fills a row that has none. Create-time only.
+    apply_ordered_form(db, row, meta)
     # Birth-time form default. Deliberately NOT in _populate_basic_info: that
     # runs on every refresh/replay (and on the transient row in registry_debug)
     # and would clobber a PATCHed form.

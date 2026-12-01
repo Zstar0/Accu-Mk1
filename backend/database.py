@@ -2257,6 +2257,7 @@ def _run_migrations():
             is_default    BOOLEAN NOT NULL DEFAULT FALSE,
             active        BOOLEAN NOT NULL DEFAULT TRUE,
             sort_order    INTEGER NOT NULL DEFAULT 0,
+            asks_liquid_volume BOOLEAN NOT NULL DEFAULT FALSE,
             created_at    TIMESTAMP DEFAULT now(),
             updated_at    TIMESTAMP DEFAULT now(),
             updated_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -2271,15 +2272,33 @@ def _run_migrations():
         "ON lims_sample_forms (is_default) WHERE is_default",
         # The form's picker icon (a frontend key; NULL draws the generic one).
         "ALTER TABLE lims_sample_forms ADD COLUMN IF NOT EXISTS icon VARCHAR(30)",
+        # Order form (2026-12-01): forms that ask the website customer for a
+        # liquid quantity in mL. Column add and built-in backfill in ONE guarded
+        # statement, so the backfill fires only on the boot that adds the
+        # column: a lab that later turns it off is never overridden. Before the
+        # seed, which carries the same values on a fresh table.
+        """DO $$ BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'lims_sample_forms'
+                  AND column_name = 'asks_liquid_volume'
+            ) THEN
+                ALTER TABLE lims_sample_forms
+                    ADD COLUMN asks_liquid_volume BOOLEAN NOT NULL DEFAULT FALSE;
+                UPDATE lims_sample_forms SET asks_liquid_volume = TRUE
+                WHERE lower(btrim(name)) IN ('reconstituted solution', 'pen');
+            END IF;
+        END $$""",
         """
-        INSERT INTO lims_sample_forms (name, route, is_default, active, sort_order, icon, created_at, updated_at)
-        SELECT v.name, v.route, v.is_default, v.active, v.sort_order, v.icon, now(), now()
-        FROM (VALUES ('Lyophilized Powder','injectable',true,true,10,'powder_vial'),
-                     ('Reconstituted Solution','injectable',false,true,20,'liquid_vial'),
-                     ('Pen','injectable',false,true,30,'pen'),
-                     ('Nasal Spray','nasal_inhaled',false,true,40,'nasal_spray'),
-                     ('Capsule','oral',false,false,50,'capsule'),
-                     ('Tablet','oral',false,false,60,'tablet')) AS v(name, route, is_default, active, sort_order, icon)
+        INSERT INTO lims_sample_forms (name, route, is_default, active, sort_order, icon, asks_liquid_volume, created_at, updated_at)
+        SELECT v.name, v.route, v.is_default, v.active, v.sort_order, v.icon, v.asks_liquid_volume, now(), now()
+        FROM (VALUES ('Lyophilized Powder','injectable',true,true,10,'powder_vial',false),
+                     ('Reconstituted Solution','injectable',false,true,20,'liquid_vial',true),
+                     ('Pen','injectable',false,true,30,'pen',true),
+                     ('Nasal Spray','nasal_inhaled',false,true,40,'nasal_spray',false),
+                     ('Capsule','oral',false,false,50,'capsule',false),
+                     ('Tablet','oral',false,false,60,'tablet',false)) AS v(name, route, is_default, active, sort_order, icon, asks_liquid_volume)
         WHERE NOT EXISTS (SELECT 1 FROM lims_sample_forms)
         """,
         # Databases seeded before the icon column existed: give the built-in
@@ -2298,6 +2317,8 @@ def _run_migrations():
         """,
         "ALTER TABLE lims_samples ADD COLUMN IF NOT EXISTS sample_form_id "
         "INTEGER REFERENCES lims_sample_forms(id)",
+        # Liquid quantity (mL) the customer declared on the website order form.
+        "ALTER TABLE lims_samples ADD COLUMN IF NOT EXISTS liquid_volume_ml NUMERIC(10,3)",
         """
         UPDATE lims_samples SET sample_form_id = (SELECT id FROM lims_sample_forms WHERE is_default LIMIT 1)
         WHERE sample_form_id IS NULL AND btrim(sample_type_title) IN ('Peptide', 'Peptide Blend')

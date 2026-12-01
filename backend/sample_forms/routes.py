@@ -22,7 +22,7 @@ FormRoute = Literal["injectable", "nasal_inhaled", "oral"]
 FormIcon = Literal["powder_vial", "liquid_vial", "pen", "nasal_spray", "capsule", "tablet",
                    "syringe", "other"]
 FormName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-_LOG_FIELDS = ("name", "route", "is_default", "active", "sort_order", "icon")
+_LOG_FIELDS = ("name", "route", "is_default", "active", "sort_order", "icon", "asks_liquid_volume")
 
 
 class SampleFormResponse(BaseModel):
@@ -33,6 +33,7 @@ class SampleFormResponse(BaseModel):
     active: bool
     sort_order: int
     icon: Optional[str]  # plain str: a key this build does not know still lists
+    asks_liquid_volume: bool
     sample_count: int
 
 
@@ -41,6 +42,7 @@ class SampleFormCreate(BaseModel):
     route: FormRoute
     sort_order: Optional[int] = None
     icon: Optional[FormIcon] = None
+    asks_liquid_volume: Optional[bool] = None
 
 
 class SampleFormPatch(BaseModel):
@@ -49,6 +51,7 @@ class SampleFormPatch(BaseModel):
     sort_order: Optional[int] = None
     active: Optional[bool] = None
     icon: Optional[FormIcon] = None
+    asks_liquid_volume: Optional[bool] = None
     is_default: Optional[Literal[True]] = None  # the default moves; it is never unset
 
 
@@ -67,7 +70,7 @@ def _response(form: LimsSampleForm, sample_count: int) -> SampleFormResponse:
     return SampleFormResponse(
         id=form.id, name=form.name, route=form.route, is_default=form.is_default,
         active=form.active, sort_order=form.sort_order, icon=form.icon,
-        sample_count=sample_count)
+        asks_liquid_volume=bool(form.asks_liquid_volume), sample_count=sample_count)
 
 
 def _conflict() -> HTTPException:
@@ -124,7 +127,8 @@ def create_sample_form(body: SampleFormCreate, db: Session = Depends(get_db),
     if sort_order is None:  # append after the current last form
         sort_order = (db.execute(select(func.max(LimsSampleForm.sort_order))).scalar() or 0) + 10
     form = LimsSampleForm(name=body.name, route=body.route, sort_order=sort_order,
-                          icon=body.icon, is_default=False, active=True, updated_by_id=user_id)
+                          icon=body.icon, asks_liquid_volume=bool(body.asks_liquid_volume),
+                          is_default=False, active=True, updated_by_id=user_id)
     db.add(form)
     try:
         db.flush()
