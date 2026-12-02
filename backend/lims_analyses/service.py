@@ -1026,6 +1026,14 @@ def promote_to_parent(
                 f"source {sid} is in {row.review_state!r}; "
                 f"only 'to_be_verified' rows can be promoted"
             )
+        if row.retested and db.execute(select(LimsAnalysis.id).where(
+                LimsAnalysis.retest_of_id == row.id,
+                LimsAnalysis.review_state.notin_(("retracted", "rejected")))).first():
+            # A retest leaves the old row in to_be_verified; while its copy is
+            # live it is history. A rejected/retracted copy makes it current again.
+            raise BadRequestError(
+                f"source {sid} was superseded by a retest; promote the retest row"
+            )
         if row.lims_sub_sample_pk is not None:
             sub = db.get(LimsSubSample, row.lims_sub_sample_pk)
             if sub is None:
