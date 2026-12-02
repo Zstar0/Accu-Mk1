@@ -5,12 +5,13 @@ pydantic[email]==2.9.0
 watchdog>=3.0.0
 psycopg2-binary>=2.9.9
 python-dotenv>=1.0.0
-bcrypt>=4.0.0
+bcrypt==5.0.0  # pinned to the versions prod 1.61.0 runs (2026-12-01); bump intentionally
 python-jose[cryptography]>=3.3.0
 python-multipart>=0.0.9
 msal>=1.28.0
-httpx>=0.27.0
+httpx==0.28.1  # pinned to the versions prod 1.61.0 runs (2026-12-01); bump intentionally
 openpyxl>=3.1.0
 requests>=2.32.0
-boto3>=1.34,<2
+boto3==1.44.11  # pinned to the versions prod 1.61.0 runs (2026-12-01); bump intentionally
+botocore==1.44.11  # pinned to the versions prod 1.61.0 runs (2026-12-01); bump intentionally
 agent-client-protocol==0.12.1
