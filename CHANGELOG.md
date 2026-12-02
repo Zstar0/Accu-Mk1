@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.61.1 - 2026-12-01
+
+### Native samples
+- **Relabel works after a retest.** When a customer mislabels a peptide and the bench catches it with a failed identity and retests, the Relabel button now moves the slot to the right peptide instead of saying "retest/retract first" forever. The old runs keep their old label as history. This also covers a first run that was already promoted, once the parent rows are retested. A slot whose retest copy was rejected or retracted still blocks, because the old run is the current result again.
+- **Superseded runs can no longer be promoted.** A row replaced by a live retest is refused by Promote; promote the retest row instead. In the vial table, native retest chains stay grouped by slot after a relabel, so the old rows no longer show as current "Ready to Promote" rows.
+
 ## v1.61.0 - 2026-11-24
 
 ### Additional COAs
