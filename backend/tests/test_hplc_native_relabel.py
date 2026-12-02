@@ -105,6 +105,19 @@ def test_relabel_still_409_when_retest_copy_has_a_result(db):
         relabel_native_slot(db, parent=parent, slot=1, new_peptide_id=frag.id, user_id=1, commit=False)
 
 
+def test_relabel_still_409_when_the_retest_copy_was_rejected(db):
+    # Review finding on PR #359: a rejected retest copy drops out of the slot,
+    # leaving the retested row as the only current result. It is not history.
+    parent, services, peps, vial_rows = native_family(db, sample_id="P-1409", slots=[("TB-500", "TB500")])
+    pur = next(r for r in next(iter(vial_rows.values())) if r.keyword == KW_PURITY)
+    apply_transition(db, analysis_id=pur.id, kind="submit", result_value="99.9", user_id=1, commit=False)
+    new = apply_transition(db, analysis_id=pur.id, kind="retest", user_id=1, commit=False)
+    apply_transition(db, analysis_id=new.id, kind="reject", user_id=1, commit=False)
+    frag = Peptide(name="TB500 (17-23 Fragment)", abbreviation="TB1723", active=True); db.add(frag); db.flush()
+    with pytest.raises(NativeSlotLockedError):
+        relabel_native_slot(db, parent=parent, slot=1, new_peptide_id=frag.id, user_id=1, commit=False)
+
+
 def _promoted_purity(db, sample_id):
     from lims_analyses.service import promote_to_parent
     parent, services, peps, vial_rows = native_family(db, sample_id=sample_id, slots=[("TB-500", "TB500")])

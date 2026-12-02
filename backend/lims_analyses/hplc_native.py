@@ -412,10 +412,13 @@ def is_slot_pristine(db: Session, rows: list[LimsAnalysis]) -> bool:
     then relabel (P-5866). A promotion link whose parent row is
     retracted/rejected is history too: a parent retest retracts the parent
     row but leaves the link (P-5971; same ruling as
-    manage_native._classify_vial_rows)."""
+    manage_native._classify_vial_rows). A retested row counts as history
+    only while its retest copy is live: `rows` holds live rows only, so a
+    row whose copy was rejected/retracted is the current result again."""
     from models import LimsAnalysisPromotion
+    superseded = {r.retest_of_id for r in rows if r.retest_of_id is not None}
     if any(r.review_state not in _PRISTINE_STATES or r.result_value is not None
-           for r in rows if not r.retested):
+           for r in rows if r.id not in superseded):
         return False
     ids = [r.id for r in rows]
     if not ids:
