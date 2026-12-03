@@ -432,6 +432,10 @@ def _run_migrations():
         "ALTER TABLE peptides ADD COLUMN IF NOT EXISTS hplc_aliases JSON",
         # Customer-facing display aliases — approved alternate names shown on COA
         "ALTER TABLE peptides ADD COLUMN IF NOT EXISTS display_aliases JSON",
+        # Which display aliases the website order form offers, and to whom:
+        # {alias: [{"id": wp_user_id, "label": str}]}. Key present = offered;
+        # empty list = every customer. NULL = none offered.
+        "ALTER TABLE peptides ADD COLUMN IF NOT EXISTS website_aliases JSON",
         # COA quantity display in IU from a cutoff forward (coa/iu_display.py)
         "ALTER TABLE peptides ADD COLUMN IF NOT EXISTS iu_per_mg NUMERIC(10,4)",
         "ALTER TABLE peptides ADD COLUMN IF NOT EXISTS iu_from TIMESTAMP",

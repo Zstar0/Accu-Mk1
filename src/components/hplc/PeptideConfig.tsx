@@ -69,7 +69,10 @@ import {
   type Instrument,
   type AnalyteResponse,
   type SharePointItem,
+  type WebsiteAliases,
 } from '@/lib/api'
+import { getCustomersSeen, type CustomerSeen } from '@/lib/api-priorities'
+import { Switch } from '@/components/ui/switch'
 import { getApiBaseUrl } from '@/lib/config'
 import { getAuthToken } from '@/store/auth-store'
 import { useUIStore } from '@/store/ui-store'  // getState() for peptide target navigation
@@ -388,6 +391,76 @@ function IuDisplaySection({ peptide, onUpdated }: { peptide: PeptideRecord; onUp
 }
 
 
+/** Find a customer by name or email (the same lookup the Priorities screen uses). */
+function CustomerPicker({
+  onPick,
+  onCancel,
+}: {
+  onPick: (c: { id: number; label: string }) => void
+  onCancel: () => void
+}) {
+  const [q, setQ] = useState('')
+  const [found, setFound] = useState<CustomerSeen[] | null>(null)
+  const search = async () => {
+    if (!q.trim()) return
+    try {
+      setFound(await getCustomersSeen(q.trim()))
+    } catch {
+      setFound([])
+    }
+  }
+  return (
+    <div className="basis-full space-y-1.5">
+      <div className="flex gap-2">
+        <Input
+          autoFocus
+          value={q}
+          onChange={e => setQ(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter') search()
+            if (e.key === 'Escape') onCancel()
+          }}
+          placeholder="Customer name or email"
+          aria-label="Customer name or email"
+          className="h-7 text-xs flex-1"
+        />
+        <Button size="sm" variant="outline" className="h-7" onClick={search} disabled={!q.trim()}>
+          Search
+        </Button>
+        <Button size="sm" variant="ghost" className="h-7" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+      {found && found.length === 0 && (
+        <p className="text-muted-foreground">No customer found. Try their email.</p>
+      )}
+      {found && found.length > 0 && (
+        <ul className="divide-y divide-zinc-800 rounded-md border border-zinc-800">
+          {found.map(c => (
+            <li key={c.wp_customer_user_id}>
+              <button
+                type="button"
+                className="w-full text-left px-2 py-1.5 hover:bg-zinc-800"
+                onClick={() =>
+                  onPick({
+                    id: c.wp_customer_user_id,
+                    label:
+                      c.customer_email ?? c.customer_name ?? `Customer ${c.wp_customer_user_id}`,
+                  })
+                }
+              >
+                {c.customer_name ?? 'No name'}{' '}
+                <span className="text-muted-foreground">{c.customer_email}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+
 function DisplayAliasesSection({ peptide, onUpdated }: { peptide: PeptideRecord; onUpdated: () => void }) {
   const [aliases, setAliases] = useState<string[]>(peptide.display_aliases ?? [])
   const [newAlias, setNewAlias] = useState('')
@@ -405,6 +478,28 @@ function DisplayAliasesSection({ peptide, onUpdated }: { peptide: PeptideRecord;
       onUpdated()
     } catch {
       setAliases(peptide.display_aliases ?? [])
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // Which aliases the website order form offers, and to whom. Saved on its
+  // own so a failed save here never touches the approved list above.
+  const [site, setSite] = useState<WebsiteAliases>(peptide.website_aliases ?? {})
+  const [limiting, setLimiting] = useState<string | null>(null)
+  useEffect(() => {
+    setSite(peptide.website_aliases ?? {})
+    setLimiting(null)
+  }, [peptide.id, peptide.website_aliases])
+
+  const saveSite = async (next: WebsiteAliases) => {
+    setSaving(true)
+    try {
+      await updatePeptide(peptide.id, { website_aliases: next })
+      setSite(next)
+      onUpdated()
+    } catch {
+      setSite(peptide.website_aliases ?? {})
     } finally {
       setSaving(false)
     }
@@ -428,28 +523,96 @@ function DisplayAliasesSection({ peptide, onUpdated }: { peptide: PeptideRecord;
       <p className="text-xs text-muted-foreground">
         Approved alternate names that can be selected on a sample&apos;s COA in
         place of the real peptide name. Conformance still matches the real
-        name; only the rendered label changes.
+        name; only the rendered label changes. Turn on &quot;Show on
+        website&quot; to let customers pick an alias when they order; limit
+        it to a customer to keep it private to them.
       </p>
 
       {aliases.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {aliases.map(alias => (
-            <span
-              key={alias}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700 text-xs"
-            >
-              {alias}
-              <button
-                type="button"
-                onClick={() => removeAlias(alias)}
-                disabled={saving}
-                className="text-muted-foreground hover:text-destructive transition-colors ml-0.5"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
-        </div>
+        <ul className="divide-y divide-zinc-800 rounded-md border border-zinc-800">
+          {aliases.map(alias => {
+            const customers = site[alias]
+            const onSite = customers !== undefined
+            return (
+              <li key={alias} className="px-3 py-2 space-y-2">
+                <div className="flex items-center gap-3">
+                  <span className="text-sm flex-1 min-w-0 truncate">{alias}</span>
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    Show on website
+                    <Switch
+                      checked={onSite}
+                      disabled={saving}
+                      aria-label={`${alias}: Show on website`}
+                      onCheckedChange={on => {
+                        saveSite(
+                          on
+                            ? { ...site, [alias]: [] }
+                            : Object.fromEntries(
+                                Object.entries(site).filter(([a]) => a !== alias)
+                              )
+                        )
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => removeAlias(alias)}
+                    disabled={saving}
+                    aria-label={`Remove ${alias}`}
+                    className="text-muted-foreground hover:text-destructive transition-colors"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {onSite && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-muted-foreground">
+                      {customers.length === 0 ? 'Offered to every customer.' : 'Only for:'}
+                    </span>
+                    {customers.map(c => (
+                      <span
+                        key={c.id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700"
+                      >
+                        {c.label || `Customer ${c.id}`}
+                        <button
+                          type="button"
+                          disabled={saving}
+                          aria-label={`Remove ${c.label || c.id} from ${alias}`}
+                          onClick={() =>
+                            saveSite({ ...site, [alias]: customers.filter(x => x.id !== c.id) })
+                          }
+                          className="text-muted-foreground hover:text-destructive transition-colors"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                    {limiting === alias ? (
+                      <CustomerPicker
+                        onPick={c => {
+                          setLimiting(null)
+                          if (!customers.some(x => x.id === c.id))
+                            saveSite({ ...site, [alias]: [...customers, c] })
+                        }}
+                        onCancel={() => setLimiting(null)}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => setLimiting(alias)}
+                        className="underline underline-offset-2 text-muted-foreground hover:text-foreground"
+                      >
+                        {customers.length === 0 ? 'Limit to a customer' : 'Add a customer'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
       )}
 
       <div className="flex gap-2">

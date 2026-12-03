@@ -2523,6 +2523,7 @@ export interface PeptideRecord {
   prep_vial_count: number
   hplc_aliases?: string[] | null
   display_aliases?: string[] | null
+  website_aliases?: WebsiteAliases | null
   iu_per_mg?: number | null
   iu_from?: string | null
   created_at: string
@@ -2597,6 +2598,10 @@ export async function createPeptide(
   }
 }
 
+/** Display aliases the website order form offers. Key present = offered;
+ *  an empty list = every customer; otherwise only those WordPress users. */
+export type WebsiteAliases = Record<string, { id: number; label: string }[]>
+
 export async function updatePeptide(
   peptideId: number,
   data: Partial<PeptideCreateInput & {
@@ -2605,6 +2610,7 @@ export async function updatePeptide(
     prep_vial_count: number
     hplc_aliases: string[] | null
     display_aliases: string[] | null
+    website_aliases: WebsiteAliases | null
     iu_per_mg: number | null
     iu_from: string | null
     component_vial_assignments: Record<string, number>

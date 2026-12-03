@@ -155,6 +155,41 @@ def _populate_basic_info(row: LimsSample, meta: dict) -> None:
         row.retest_of_sample_id = str(meta["RetestOfSampleId"])
 
 
+def apply_ordered_aliases(db: Session, row: LimsSample, meta: dict) -> None:
+    """Birth-time: the COA names the customer picked on the website order form
+    (signal meta `CoaAliases`: {peptide name: alias}), written as the same
+    per-slot rows the lab sets on the sample page, so the lab can still change
+    them. A pick is kept only when the alias is approved AND offered on the
+    website for that peptide today; anything else is ignored, never raised.
+    WHICH customer may be offered an alias is the website's check (it knows
+    who is ordering); this is the second gate, not the first."""
+    picks = meta.get("CoaAliases")
+    if not isinstance(picks, dict) or not picks:
+        return
+    from lims_analyses.hplc_native import resolve_slot_peptides, strip_identity_suffix
+    from models import Peptide, SampleAnalyteAlias
+
+    wanted = {str(k).strip().casefold(): v.strip()
+              for k, v in picks.items() if isinstance(v, str) and v.strip()}
+    taken = set(db.execute(select(SampleAnalyteAlias.slot).where(
+        SampleAnalyteAlias.senaite_sample_id == row.sample_id)).scalars().all())
+    for res in resolve_slot_peptides(db, row):
+        alias = (wanted.get(res.display_name.casefold())
+                 or wanted.get(strip_identity_suffix(res.raw_name).casefold()))
+        if not alias or res.slot in taken:
+            continue
+        peptide = db.get(Peptide, res.peptide_id) if res.peptide_id is not None else None
+        if (res.slot > 4 or peptide is None
+                or alias not in (peptide.display_aliases or [])
+                or alias not in (peptide.website_aliases or {})):
+            log.warning("ordered_coa_alias_ignored sample_id=%s slot=%s alias=%r "
+                        "(not approved for the website on that peptide)",
+                        row.sample_id, res.slot, alias)
+            continue
+        db.add(SampleAnalyteAlias(senaite_sample_id=row.sample_id, slot=res.slot,
+                                  alias=alias, updated_by_email="website order"))
+
+
 def _create_sample_row(db: Session, parent_sample_id: str, meta: dict) -> LimsSample:
     """Construct + populate + flush a new lims_samples row from an
     already-fetched meta payload. Owns the container_mode first-touch gate —
@@ -177,6 +212,7 @@ def _create_sample_row(db: Session, parent_sample_id: str, meta: dict) -> LimsSa
     apply_default_form(db, row)
     db.add(row)
     db.flush()
+    apply_ordered_aliases(db, row, meta)
     return row
 
 
