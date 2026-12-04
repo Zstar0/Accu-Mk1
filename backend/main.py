@@ -7135,11 +7135,11 @@ class HPLCAnalysisListResponse(BaseModel):
 
 
 @app.get("/hplc/analyses", response_model=HPLCAnalysisListResponse)
-async def get_hplc_analyses(
+def get_hplc_analyses(
     search: Optional[str] = None,
     peptide_id: Optional[int] = None,
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(50, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     _current_user=Depends(get_current_user),
 ):
@@ -7149,11 +7149,18 @@ async def get_hplc_analyses(
     Query params:
     - search: Filter by sample_id_label (partial match)
     - peptide_id: Filter by peptide
-    - limit/offset: Pagination
+    - limit/offset: Pagination (limit 1..1000)
+
+    Selects only the listed columns: whole rows carry raw_data (about 1.5 MB
+    each), and a limit=1000 pager took the backend to 4.9 GB (2026-12-02).
     """
     from sqlalchemy import func
 
-    base = select(HPLCAnalysis)
+    base = select(
+        HPLCAnalysis.id, HPLCAnalysis.sample_id_label, Peptide.abbreviation,
+        HPLCAnalysis.purity_percent, HPLCAnalysis.quantity_mg,
+        HPLCAnalysis.identity_conforms, HPLCAnalysis.created_at,
+    ).outerjoin(Peptide, Peptide.id == HPLCAnalysis.peptide_id)
     count_base = select(func.count(HPLCAnalysis.id))
 
     if search:
@@ -7166,27 +7173,24 @@ async def get_hplc_analyses(
     total = db.execute(count_base).scalar() or 0
 
     stmt = base.order_by(desc(HPLCAnalysis.created_at)).offset(offset).limit(limit)
-    analyses = db.execute(stmt).scalars().all()
-
-    # Build list items with peptide abbreviation
-    items = []
-    for a in analyses:
-        peptide = db.execute(select(Peptide).where(Peptide.id == a.peptide_id)).scalar_one_or_none()
-        items.append(HPLCAnalysisListItem(
+    items = [
+        HPLCAnalysisListItem(
             id=a.id,
             sample_id_label=a.sample_id_label,
-            peptide_abbreviation=peptide.abbreviation if peptide else "?",
+            peptide_abbreviation=a.abbreviation or "?",
             purity_percent=a.purity_percent,
             quantity_mg=a.quantity_mg,
             identity_conforms=a.identity_conforms,
             created_at=a.created_at,
-        ))
+        )
+        for a in db.execute(stmt).all()
+    ]
 
     return HPLCAnalysisListResponse(items=items, total=total)
 
 
 @app.get("/hplc/analyses/by-sample-prep/{sample_prep_id}", response_model=list[HPLCAnalysisResponse])
-async def get_analyses_by_sample_prep(
+def get_analyses_by_sample_prep(
     sample_prep_id: int,
     db: Session = Depends(get_db),
     _current_user=Depends(get_current_user),
@@ -14330,8 +14334,11 @@ async def _maybe_emit_regular_coa_child(db, sample_id, parent_row, primary_data)
     # section-less certificate.
     from coa.native_sections import NativeSectionsError
     from coa.wire_document import build_coa_wire_document
+    from fastapi.concurrency import run_in_threadpool
     try:
-        body["native_sections"] = build_coa_wire_document(db, parent_row)
+        # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+        body["native_sections"] = await run_in_threadpool(
+            build_coa_wire_document, db, parent_row)
     except NativeSectionsError as e:
         _logger.error("regular COA child aborted for %s: %s", sample_id, e.detail)
         return
@@ -14570,7 +14577,11 @@ async def generate_sample_coa(
                         # the gates below still query this session. The helper
                         # only reads, so the savepoint always rolls back.
                         _alc_sp = db.begin_nested()
-                        _alc_v = a_la_carte_verdict(db, _alc_parent, sections=None)
+                        # Worker thread, not the loop: the verdict calls IS and
+                        # opens a 2nd DB session (pool stall, 2026-12-03).
+                        from fastapi.concurrency import run_in_threadpool
+                        _alc_v = await run_in_threadpool(
+                            a_la_carte_verdict, db, _alc_parent, sections=None)
                         _alc_sp.rollback()
                         if _alc_v.eligible:
                             needs_chromatogram = False  # a la carte: no HPLC, no chromatogram to attach
@@ -14602,8 +14613,10 @@ async def generate_sample_coa(
         ).scalar_one_or_none()
         if _pre_parent is not None:
             try:
+                from fastapi.concurrency import run_in_threadpool
                 from sub_samples.service import fetch_sample_services, variance_lock_required
-                _vsvc = fetch_sample_services(sample_id)
+                # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+                _vsvc = await run_in_threadpool(fetch_sample_services, sample_id)
                 _variance_required = variance_lock_required(
                     (_vsvc or {}).get("services") or {}, _pre_parent.variance_locked_at
                 )
@@ -14668,8 +14681,10 @@ async def generate_sample_coa(
             # certificate must not be generated at all.
             from coa.native_sections import NativeSectionsError
             from coa.wire_document import build_coa_wire_document
+            from fastapi.concurrency import run_in_threadpool
             try:
-                _native_doc = build_coa_wire_document(db, _parent_row)
+                # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+                _native_doc = await run_in_threadpool(build_coa_wire_document, db, _parent_row)
             except NativeSectionsError as e:
                 return SampleCOAActionResponse(
                     success=False,
@@ -14905,7 +14920,10 @@ async def _generate_vial_coas_loop(db, parent, vials, parent_generation_id, exis
                 skipped.append(vial_seq)
                 continue
             try:
-                _vial_doc = build_vial_wire_document(
+                # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+                from fastapi.concurrency import run_in_threadpool
+                _vial_doc = await run_in_threadpool(
+                    build_vial_wire_document,
                     db, parent, subs_by_seq.get(vial_seq), vial_parent_ids=vial_ids)
             except NativeSectionsError as e:
                 errors.append({"vial_sequence": vial_seq, "error": f"COA aborted — {e.detail}"})
@@ -15728,8 +15746,10 @@ async def regen_primary_coa(
         # certificate must not be regenerated at all.
         from coa.native_sections import NativeSectionsError
         from coa.wire_document import build_coa_wire_document
+        from fastapi.concurrency import run_in_threadpool
         try:
-            _native_doc = build_coa_wire_document(db, _regen_parent)
+            # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+            _native_doc = await run_in_threadpool(build_coa_wire_document, db, _regen_parent)
         except NativeSectionsError as e:
             return SampleCOAActionResponse(
                 success=False,
