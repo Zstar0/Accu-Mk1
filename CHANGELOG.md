@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.61.2 - 2026-12-03
+
+### Stability
+- **Generate COA no longer freezes Mk1 for everyone.** On a busy sample page, Generate COA (and Regen Primary, the regular child certificate and per-vial certificates) could stall the whole app for 30 seconds, then show errors on flags and other pages. The order lookup and certificate assembly now run off the main request loop, so other pages keep working while a certificate builds.
+- **The HPLC analysis history list loads only what it shows.** It used to read every stored run in full, raw injection data included, which pushed the server's memory from about 1 GB to almost 5 GB on one large request. It now reads just the listed columns, and a page is capped at 1,000 rows.
+
 ## v1.61.1 - 2026-12-01
 
 ### Native samples
