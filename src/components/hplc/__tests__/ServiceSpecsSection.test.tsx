@@ -78,6 +78,7 @@ const form = (
   active: true,
   sort_order: id,
   icon: null,
+  asks_liquid_volume: false,
   sample_count: 0,
   ...over,
 })

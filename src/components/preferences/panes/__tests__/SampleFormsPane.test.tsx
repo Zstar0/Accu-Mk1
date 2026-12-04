@@ -36,6 +36,7 @@ const h = vi.hoisted(() => ({
       active: true,
       sort_order: 10,
       icon: 'powder_vial',
+      asks_liquid_volume: false,
       sample_count: 12,
     },
     {
@@ -46,6 +47,7 @@ const h = vi.hoisted(() => ({
       active: true,
       sort_order: 20,
       icon: 'pen',
+      asks_liquid_volume: true,
       sample_count: 3,
     },
     {
@@ -56,6 +58,7 @@ const h = vi.hoisted(() => ({
       active: false,
       sort_order: 30,
       icon: null,
+      asks_liquid_volume: false,
       sample_count: 0,
     },
   ],

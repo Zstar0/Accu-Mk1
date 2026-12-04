@@ -72,5 +72,6 @@ def test_s2s_peptides_ships_every_peptide_with_ids_and_aliases(db, monkeypatch):
     assert rows["Old Thing"]["active"] is False
     assert rows["GLOW"]["is_blend"] is True
     assert set(rows["BPC-157"]) == {"id", "name", "abbreviation", "is_blend", "active",
-                                    "analyte_class", "display_aliases", "hplc_aliases"}
+                                    "analyte_class", "display_aliases", "hplc_aliases",
+                                    "website_aliases"}
     assert "generated_at" in body

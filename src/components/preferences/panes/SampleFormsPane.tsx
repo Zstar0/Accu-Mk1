@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Info, Loader2, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -42,7 +43,7 @@ import {
 // Deactivate, Make default) so each button lines up down the list too. Fixed
 // tracks are sized to their content so the name keeps the rest of the width.
 const ROW_GRID =
-  'grid grid-cols-[minmax(160px,1fr)_132px_88px_56px_76px_268px] items-center gap-2'
+  'grid grid-cols-[minmax(160px,1fr)_132px_88px_56px_76px_96px_268px] items-center gap-2'
 const ACTION_SLOTS = 'grid grid-cols-[56px_96px_108px] items-center gap-1'
 
 /** Managed dosage-form list (sample-forms spec). Every user can edit, matching
@@ -89,6 +90,10 @@ export function SampleFormsPane() {
                 {t('preferences.sampleForms.colSamples')}
               </span>
               <span>{t('preferences.sampleForms.colStatus')}</span>
+              <HintHeader
+                label={t('preferences.sampleForms.colLiquid')}
+                hint={t('preferences.sampleForms.liquidHint')}
+              />
               <span />
             </div>
             <div className="divide-y">
@@ -109,19 +114,29 @@ export function SampleFormsPane() {
 function OrderHeader() {
   const { t } = useTranslation()
   return (
+    <HintHeader
+      label={t('preferences.sampleForms.colOrder')}
+      hint={t('preferences.sampleForms.orderHint')}
+    />
+  )
+}
+
+/** A column header whose meaning a bare label does not carry: hover for it. */
+function HintHeader({ label, hint }: { label: string; hint: string }) {
+  return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="inline-flex w-fit cursor-help items-center gap-1">
-          {t('preferences.sampleForms.colOrder')}
+          {label}
           <Info size={11} aria-hidden="true" />
         </span>
       </TooltipTrigger>
       <TooltipContent className="max-w-xs p-0">
         <div className="flex flex-col gap-1.5 p-3 font-mono text-xs normal-case tracking-normal">
           <div className="border-b border-primary-foreground/20 pb-1.5 font-semibold">
-            {t('preferences.sampleForms.colOrder')}
+            {label}
           </div>
-          <div>{t('preferences.sampleForms.orderHint')}</div>
+          <div>{hint}</div>
         </div>
       </TooltipContent>
     </Tooltip>
@@ -208,6 +223,7 @@ function FormRow({ form }: { form: SampleForm }) {
   const [route, setRoute] = useState<SampleFormRoute>(form.route)
   const [icon, setIcon] = useState<SampleFormIconKey>(iconKey(form.icon))
   const [order, setOrder] = useState(String(form.sort_order))
+  const [asksLiquid, setAsksLiquid] = useState(form.asks_liquid_volume)
   const update = useUpdateSampleForm()
 
   const orderNum = Number(order)
@@ -219,6 +235,8 @@ function FormRow({ form }: { form: SampleForm }) {
   if (route !== form.route) changes.route = route
   if (icon !== iconKey(form.icon)) changes.icon = icon
   if (orderValid && orderNum !== form.sort_order) changes.sort_order = orderNum
+  if (asksLiquid !== form.asks_liquid_volume)
+    changes.asks_liquid_volume = asksLiquid
   const dirty = Object.keys(changes).length > 0
   const canSave = dirty && name.trim() !== '' && orderValid && !update.isPending
 
@@ -279,6 +297,13 @@ function FormRow({ form }: { form: SampleForm }) {
           ? t('preferences.sampleForms.active')
           : t('preferences.sampleForms.inactive')}
       </Badge>
+      <Checkbox
+        checked={asksLiquid}
+        onCheckedChange={v => setAsksLiquid(v === true)}
+        className="justify-self-center"
+        aria-label={`${form.name}: ${t('preferences.sampleForms.colLiquid')}`}
+        title={t('preferences.sampleForms.liquidHint')}
+      />
       <div className={ACTION_SLOTS}>
         <Button
           size="sm"
@@ -382,7 +407,9 @@ function NewFormRow() {
           onChange={setRoute}
         />
       </div>
-      {/* order, samples and status have nothing to set on a new form */}
+      {/* order, samples, status and liquid quantity have nothing to set on a
+          new form (tick the box on its row once it exists) */}
+      <span />
       <span />
       <span />
       <span />

@@ -3597,6 +3597,12 @@ class PeptideCreate(BaseModel):
     analyte_class: str = "peptide"  # 'peptide' | 'additive'
 
 
+class WebsiteAliasCustomer(BaseModel):
+    """A customer a website alias is limited to. id = WordPress user id."""
+    id: int = Field(gt=0, lt=2**31)
+    label: str = Field("", max_length=320)
+
+
 class PeptideUpdate(BaseModel):
     """Schema for updating a peptide."""
     name: Optional[str] = None
@@ -3605,6 +3611,8 @@ class PeptideUpdate(BaseModel):
     prep_vial_count: Optional[int] = None
     hplc_aliases: Optional[list[str]] = None  # Alternate names used in HPLC filenames
     display_aliases: Optional[list[str]] = None  # Approved customer-facing COA display aliases
+    # Aliases the website order form offers: {alias: [customers]}; [] = every customer.
+    website_aliases: Optional[dict[str, list[WebsiteAliasCustomer]]] = None
     iu_per_mg: Optional[float] = Field(None, gt=0, le=1000)  # COA quantity display factor (coa/iu_display.py)
     iu_from: Optional[datetime] = None  # Samples ordered from here on print IU; locked once set
     method_ids: Optional[list[int]] = None  # Set all method assignments (one per instrument)
@@ -3682,6 +3690,7 @@ class PeptideResponse(BaseModel):
     prep_vial_count: int = 1
     hplc_aliases: Optional[list[str]] = None
     display_aliases: Optional[list[str]] = None
+    website_aliases: Optional[dict[str, list[WebsiteAliasCustomer]]] = None
     iu_per_mg: Optional[float] = None
     iu_from: Optional[datetime] = None
     created_at: datetime
@@ -6191,6 +6200,14 @@ async def update_peptide(peptide_id: int, data: PeptideUpdate, db: Session = Dep
     # Update scalar fields (includes prep_vial_count if provided)
     for field, value in update_data.items():
         setattr(peptide, field, value)
+
+    # The website offers approved aliases only: an alias that leaves the
+    # approved list loses its website entry in the same save.
+    if "display_aliases" in update_data or "website_aliases" in update_data:
+        approved = set(peptide.display_aliases or [])
+        peptide.website_aliases = {
+            a: c for a, c in (peptide.website_aliases or {}).items() if a in approved
+        } or None
 
     # User tracking — stamp updated_by, backfill created_by if missing
     peptide.updated_by_user_id = current_user.id
@@ -17927,7 +17944,10 @@ def _attach_sample_form(db: Session, result, row: Optional[LimsSample]) -> None:
     from sample_forms.service import form_payload
     shown = (result.get("declared_weight_mg") if isinstance(result, dict)
              else getattr(result, "declared_weight_mg", None))
-    payload = {**form_payload(db, row), **declared_payload(db, row, shown)}
+    payload = {**form_payload(db, row), **declared_payload(db, row, shown),
+               "liquid_volume_ml": (float(row.liquid_volume_ml)
+                                    if row is not None and row.liquid_volume_ml is not None
+                                    else None)}
     if isinstance(result, dict):
         result.update(payload)
         return
@@ -27013,6 +27033,28 @@ def s2s_catalog_service_keys(
     return {"keys": keys, "generated_at": generated_at}
 
 
+class S2SWebsiteAlias(BaseModel):
+    alias: str
+    customer_ids: list[int] = []
+
+
+def _s2s_website_aliases(peptide) -> list[S2SWebsiteAlias]:
+    """Website-offered aliases that are still on the approved list. A
+    malformed customer entry LIMITS the alias (fail closed): an alias meant
+    for one customer must never widen to everyone."""
+    approved = set(peptide.display_aliases or [])
+    out = []
+    for alias, customers in (peptide.website_aliases or {}).items():
+        if alias not in approved or not isinstance(customers, list):
+            continue
+        ids = [c["id"] for c in customers
+               if isinstance(c, dict) and isinstance(c.get("id"), int) and c["id"] > 0]
+        if len(ids) != len(customers):
+            continue
+        out.append(S2SWebsiteAlias(alias=alias, customer_ids=ids))
+    return out
+
+
 class S2SPeptide(BaseModel):
     id: int
     name: str
@@ -27022,6 +27064,9 @@ class S2SPeptide(BaseModel):
     analyte_class: str = "peptide"
     display_aliases: Optional[list[str]] = None
     hplc_aliases: Optional[list[str]] = None
+    # Aliases the website may offer. customer_ids = WordPress user ids the
+    # alias is limited to; empty = every customer.
+    website_aliases: list[S2SWebsiteAlias] = []
 
 
 class S2SPeptideList(BaseModel):
@@ -27049,7 +27094,49 @@ def s2s_peptides(
             is_blend=bool(p.is_blend), active=bool(p.active),
             analyte_class=p.analyte_class or "peptide",
             display_aliases=p.display_aliases, hplc_aliases=p.hplc_aliases,
+            website_aliases=_s2s_website_aliases(p),
         ) for p in rows],
+        generated_at=datetime.utcnow().isoformat() + "Z",
+    )
+
+
+class S2SSampleForm(BaseModel):
+    id: int
+    name: str
+    route: str
+    icon: Optional[str] = None
+    is_default: bool
+    sort_order: int
+    asks_liquid_volume: bool
+
+
+class S2SSampleFormList(BaseModel):
+    forms: list[S2SSampleForm]
+    generated_at: str
+
+
+@app.get("/s2s/sample-forms", response_model=S2SSampleFormList)
+def s2s_sample_forms(
+    db: Session = Depends(get_db),
+    _: None = Depends(require_internal_service_token),
+):
+    """Sample Forms for the website order form (via the Integration Service):
+    the customer picks one, and the chosen id comes back on the registry
+    signal as meta SampleFormId. ACTIVE forms only, unlike /s2s/peptides: a
+    retired form must not be orderable, and what the lab edits in Settings is
+    what the site shows. Ordered sort_order, id. Every field is declared
+    because response_model silently drops undeclared keys."""
+    from models import LimsSampleForm
+    rows = db.execute(
+        select(LimsSampleForm).where(LimsSampleForm.active.is_(True))
+        .order_by(LimsSampleForm.sort_order, LimsSampleForm.id)
+    ).scalars().all()
+    return S2SSampleFormList(
+        forms=[S2SSampleForm(
+            id=f.id, name=f.name, route=f.route, icon=f.icon,
+            is_default=bool(f.is_default), sort_order=f.sort_order,
+            asks_liquid_volume=bool(f.asks_liquid_volume),
+        ) for f in rows],
         generated_at=datetime.utcnow().isoformat() + "Z",
     )
 

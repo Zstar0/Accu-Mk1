@@ -110,3 +110,25 @@ def test_migrations_add_icon_before_the_seed_and_fill_only_null_icons():
     assert i_create < i_icon < i_seed < i_fill
     assert "'Lyophilized Powder','injectable',true,true,10,'powder_vial'" in sqls[i_seed]
     assert "WHERE icon IS NULL" in sqls[i_fill]
+
+
+def test_migrations_backfill_asks_liquid_volume_only_on_the_boot_that_adds_it():
+    """The built-in backfill sits INSIDE the column-absent guard, in the same
+    statement as the ADD COLUMN, so a lab that later turns the flag off is not
+    overridden on the next boot. It runs before the seed, which carries the
+    same values on a fresh table (whose CREATE already has the column)."""
+    sqls = _captured()
+    i_create = _index_of(sqls, "CREATE TABLE IF NOT EXISTS lims_sample_forms")
+    i_guard = _index_of(sqls, "column_name = 'asks_liquid_volume'")
+    i_seed = _index_of(sqls, "INSERT INTO lims_sample_forms")
+    assert i_create < i_guard < i_seed
+    assert "asks_liquid_volume BOOLEAN NOT NULL DEFAULT FALSE" in sqls[i_create]
+    guard = sqls[i_guard]
+    assert guard.index("IF NOT EXISTS") < guard.index("ADD COLUMN asks_liquid_volume") \
+        < guard.index("SET asks_liquid_volume = TRUE") < guard.index("END IF")
+    assert "('reconstituted solution', 'pen')" in guard
+    assert "asks_liquid_volume" not in "".join(s for s in sqls if "UPDATE lims_sample_forms" in s
+                                               and s is not guard)
+    assert "('Pen','injectable',false,true,30,'pen',true)" in sqls[i_seed]
+    assert "('Lyophilized Powder','injectable',true,true,10,'powder_vial',false)" in sqls[i_seed]
+    _index_of(sqls, "ALTER TABLE lims_samples ADD COLUMN IF NOT EXISTS liquid_volume_ml NUMERIC(10,3)")

@@ -486,6 +486,8 @@
   "preferences.sampleForms.orderHint": "Where the form sits in the Form pickers at check-in and on the sample page. Lower numbers come first.",
   "preferences.sampleForms.colSamples": "Samples",
   "preferences.sampleForms.colStatus": "Status",
+  "preferences.sampleForms.colLiquid": "Ask for liquid quantity",
+  "preferences.sampleForms.liquidHint": "Customers picking this form on the website are asked for the liquid quantity in mL.",
   "preferences.sampleForms.default": "default",
   "preferences.sampleForms.active": "Active",
   "preferences.sampleForms.inactive": "Inactive",
