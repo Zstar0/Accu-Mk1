@@ -71,6 +71,7 @@ import {
   type SharePointItem,
   type WebsiteAliases,
 } from '@/lib/api'
+import { removeAliasCustomer, toggleWebsiteAlias } from '@/lib/website-aliases'
 import { getCustomersSeen, type CustomerSeen } from '@/lib/api-priorities'
 import { Switch } from '@/components/ui/switch'
 import { getApiBaseUrl } from '@/lib/config'
@@ -487,6 +488,12 @@ function DisplayAliasesSection({ peptide, onUpdated }: { peptide: PeptideRecord;
   // own so a failed save here never touches the approved list above.
   const [site, setSite] = useState<WebsiteAliases>(peptide.website_aliases ?? {})
   const [limiting, setLimiting] = useState<string | null>(null)
+  // The limit an alias had when it was switched off, so switching it back on
+  // while this screen is open restores it instead of offering it to everyone.
+  const rememberedLimits = useRef<WebsiteAliases>({})
+  useEffect(() => {
+    rememberedLimits.current = {}
+  }, [peptide.id])
   useEffect(() => {
     setSite(peptide.website_aliases ?? {})
     setLimiting(null)
@@ -544,12 +551,10 @@ function DisplayAliasesSection({ peptide, onUpdated }: { peptide: PeptideRecord;
                       disabled={saving}
                       aria-label={`${alias}: Show on website`}
                       onCheckedChange={on => {
+                        if (!on && customers?.length)
+                          rememberedLimits.current[alias] = customers
                         saveSite(
-                          on
-                            ? { ...site, [alias]: [] }
-                            : Object.fromEntries(
-                                Object.entries(site).filter(([a]) => a !== alias)
-                              )
+                          toggleWebsiteAlias(site, alias, on, rememberedLimits.current)
                         )
                       }}
                     />
@@ -579,9 +584,7 @@ function DisplayAliasesSection({ peptide, onUpdated }: { peptide: PeptideRecord;
                           type="button"
                           disabled={saving}
                           aria-label={`Remove ${c.label || c.id} from ${alias}`}
-                          onClick={() =>
-                            saveSite({ ...site, [alias]: customers.filter(x => x.id !== c.id) })
-                          }
+                          onClick={() => saveSite(removeAliasCustomer(site, alias, c.id))}
                           className="text-muted-foreground hover:text-destructive transition-colors"
                         >
                           <X className="h-3 w-3" />

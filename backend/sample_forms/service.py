@@ -6,7 +6,6 @@ Bacteriostatic Water and the like carry none. Callers own the commit.
 from __future__ import annotations
 
 import logging
-import math
 from decimal import Decimal
 from typing import Optional
 
@@ -76,10 +75,11 @@ def apply_ordered_form(db: Session, row: LimsSample, meta: dict) -> None:
         return
     try:
         ml = None if isinstance(raw_ml, bool) else float(raw_ml)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: an int too big for float
         ml = None
+    # Range-check BEFORE quantize: a huge negative raises decimal.InvalidOperation there.
     stored = (Decimal(str(ml)).quantize(Decimal("0.001"))
-              if ml is not None and math.isfinite(ml) and ml <= _MAX_LIQUID_VOLUME_ML else None)
+              if ml is not None and 0 < ml <= _MAX_LIQUID_VOLUME_ML else None)
     if stored is not None and stored > 0:
         row.liquid_volume_ml = stored
     else:

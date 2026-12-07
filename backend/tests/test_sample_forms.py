@@ -456,6 +456,7 @@ def test_signal_meta_sample_form_id_ignored_for_a_type_without_forms(db, forms):
 @pytest.mark.parametrize("raw,stored", [(3, "3.000"), ("2.5", "2.500"), (10000, "10000.000"),
                                         (0.0004, None), (0, None), (-1, None), (10000.5, None),
                                         ("nan", None), ("inf", None), ("lots", None),
+                                        (-1e30, None), ("-1e30", None), (10**400, None),
                                         (True, None), (None, None), ("", None)])
 def test_signal_meta_liquid_volume_stored_only_when_valid(db, forms, raw, stored):
     row = _peptide(db, SampleFormId=forms["pen"].id, LiquidVolumeMl=raw)
