@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.62.0 - 2026-12-07
+
+### Website order builder
+These support the new order builder on the website. Nothing changes for today's orders until the website's switch is turned on.
+- **Sample Forms can ask for a liquid quantity.** Settings, Sample Forms has a new "Ask for liquid quantity" box. A customer who picks that form on the website is asked for the quantity in mL, and the sample page shows "Liquid quantity" when one was given.
+- **A COA display alias can be offered on the website.** In Peptide Config, Aliases, each alias has a "Show on website" switch and an optional customer limit. Every existing alias starts off. Removing the last customer from a limited alias takes it off the website; it never opens it to every customer.
+- **Builder orders arrive with the customer's picks.** A sample ordered in the builder is created with its form, liquid quantity and COA name already set. The lab can still change them. A bad value from the website is ignored and the sample is still created.
+
+### PCR worksheet
+- **The samples list sorts by its columns, and the plate follows.** Order #, Sample ID, Sample identity, Received, Due and Priority are clickable headers. Print, Preview and the QuantStudio and CSV exports use the same order, and the sort is shared so every analyst sees the plate that will print. This replaces the "Order wells by order #" checkbox; Order # stays the default. After a print, locked wells stay put and a sort moves only the unlocked samples.
 ## v1.61.2 - 2026-12-03
 
 ### Stability
