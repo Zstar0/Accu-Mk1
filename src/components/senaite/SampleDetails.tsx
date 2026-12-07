@@ -5915,6 +5915,13 @@ export function SampleDetails() {
                       />
                     </ControlRow>
                   )}
+                  {/* Declared by the customer on the website order form. */}
+                  {data.liquid_volume_ml != null && (
+                    <DataRow
+                      label="Liquid quantity"
+                      value={`${data.liquid_volume_ml} mL`}
+                    />
+                  )}
                   {/* Priority — editable in every lifecycle state (2026-09-10). */}
                   <ControlRow label="Priority">
                     <PriorityGlyph priority={data.priority} size="row" />

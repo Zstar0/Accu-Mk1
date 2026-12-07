@@ -873,6 +873,9 @@ class Peptide(Base):
     prep_vial_count: Mapped[int] = mapped_column(Integer, default=1)
     hplc_aliases: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # ["TB17-23", "TB4"] — alternate names used in HPLC filenames
     display_aliases: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # ["Mounjaro", "GLP/GIP"] — approved customer-facing aliases for COA display
+    # Display aliases the website order form offers: {alias: [{"id": wp_user_id, "label": str}]}.
+    # Key present = offered; empty list = every customer; a non-empty list = those customers only.
+    website_aliases: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     iu_per_mg: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)  # COA quantity display factor, HGH 3.0 (coa/iu_display.py)
     iu_from: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # Samples ordered from here on print IU; locked once set
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
@@ -1427,6 +1430,9 @@ class LimsSample(Base):
     sample_form_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("lims_sample_forms.id"), nullable=True
     )
+    # Liquid quantity in mL the customer declared on the website order form.
+    # Written at signal create only (sample_forms.service.apply_ordered_form).
+    liquid_volume_ml: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3), nullable=True)
     external_lims_system: Mapped[Optional[str]] = mapped_column(String(50), default="senaite")
     client_id: Mapped[Optional[str]] = mapped_column(String(100))
     client_uid: Mapped[Optional[str]] = mapped_column(String(100))
@@ -2113,6 +2119,9 @@ class LimsSampleForm(Base):
     # A key into the frontend icon set (sample_forms.routes.FormIcon); NULL
     # draws the generic icon. No CHECK, so a new icon is a code-only change.
     icon: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    # The website order form asks the customer for a liquid quantity (mL).
+    asks_liquid_volume: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow

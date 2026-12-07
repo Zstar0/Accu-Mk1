@@ -157,6 +157,8 @@ class SenaiteLookupResult(BaseModel):
     sample_form_id: Optional[int] = None
     sample_form_name: Optional[str] = None
     sample_form_eligible: bool = False
+    # Liquid quantity (mL) the customer declared on the website order form.
+    liquid_volume_ml: Optional[float] = None
     # Declared amount in IU from the peptide's cutoff forward (coa/iu_display.py):
     # declared_weight_mg stays as stored, prep reads declared_prep_mg.
     declared_unit: Optional[str] = None
