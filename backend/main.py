@@ -17941,10 +17941,12 @@ def _attach_sample_form(db: Session, result, row: Optional[LimsSample]) -> None:
     all three fields stay None/False for a SENAITE-only sample. The declared
     unit rides along: it follows the peptide record, so it is mutable too."""
     from coa.iu_display import declared_payload
+    from order_money import order_money_payload
     from sample_forms.service import form_payload
     shown = (result.get("declared_weight_mg") if isinstance(result, dict)
              else getattr(result, "declared_weight_mg", None))
     payload = {**form_payload(db, row), **declared_payload(db, row, shown),
+               **order_money_payload(db, row),
                "liquid_volume_ml": (float(row.liquid_volume_ml)
                                     if row is not None and row.liquid_volume_ml is not None
                                     else None)}
@@ -27469,6 +27471,10 @@ class S2SOrderSampleStamp(BaseModel):
     # lims_analyses.retest_carry.apply_retest_spec (filtered demand + carried
     # results + lineage) instead of the plain placeholder seed.
     retest_spec: Optional[dict] = None
+    # Charged amounts (2026-12-07): this sample's order lines summed before
+    # discount codes, and as charged. Absent on stamps from an older IS.
+    subtotal: Optional[float] = None
+    charged_total: Optional[float] = None
 
 
 class S2SOrderCustomer(BaseModel):
@@ -27486,6 +27492,9 @@ class S2SOrderUpsert(BaseModel):
     shipping: Optional[dict] = None
     wp_created_at: Optional[datetime] = None
     wp_paid_at: Optional[datetime] = None
+    # The order's money as the website sent it: subtotal, discount, total,
+    # currency, coupon_codes. Stored as sent, for display.
+    totals: Optional[dict] = None
     samples: list[S2SOrderSampleStamp] = []
     # Priority feature (Task 9, 2026-09-09-sample-priority-design section 6): the
     # WordPress order's priority key. Applied on CREATE only -- a later push
@@ -27552,6 +27561,10 @@ def s2s_upsert_orders(
         row.shipping = o.shipping
         row.wp_created_at = o.wp_created_at
         row.wp_paid_at = o.wp_paid_at
+        # Money is only ever added: a push from an older IS (or a backfill of
+        # an older payload) carries none and must not blank what is stored.
+        if o.totals is not None:
+            row.wp_totals = o.totals
         upserted += 1
         for s in o.samples:
             sample = db.query(LimsSample).filter_by(sample_id=s.senaite_sample_id).first()
@@ -27560,6 +27573,10 @@ def s2s_upsert_orders(
                 continue
             if s.line_item_ids:  # never clear a stamped list with an empty one
                 sample.wc_line_item_ids = list(s.line_item_ids)
+            if s.subtotal is not None:
+                sample.wc_subtotal = s.subtotal
+            if s.charged_total is not None:  # 0.0 is a real amount (a free order)
+                sample.wc_charged_total = s.charged_total
             stamped += 1
     db.commit()
 

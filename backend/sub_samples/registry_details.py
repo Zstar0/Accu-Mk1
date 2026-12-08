@@ -54,6 +54,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from models import LimsParentAttachment, LimsSample, LimsSampleRemark, User
+from order_money import order_money_payload
 from priority.service import load_effective_safe
 from coa.iu_display import declared_payload
 from sample_forms.service import form_payload
@@ -106,6 +107,9 @@ _MK1_FIELD_SOURCES: dict[str, str] = {
     "sample_form_name": "mk1",
     "sample_form_eligible": "mk1",
     "liquid_volume_ml": "mk1",
+    "wc_subtotal": "mk1",
+    "wc_charged_total": "mk1",
+    "order_totals": "mk1",
     "declared_unit": "mk1",
     "declared_prep_mg": "mk1",
 }
@@ -373,5 +377,6 @@ def build_native_details(db: Session, sample_id: str) -> RegistrySampleReadResul
         **form_payload(db, row),
         liquid_volume_ml=(float(row.liquid_volume_ml)
                           if row.liquid_volume_ml is not None else None),
+        **order_money_payload(db, row),
         **declared_payload(db, row),
     )

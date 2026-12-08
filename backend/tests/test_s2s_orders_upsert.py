@@ -380,3 +380,81 @@ def test_carried_rows_do_not_count_as_placeholders_created(client, db_session):
         r = client.post(URL, json=body, headers=HDR)
     assert r.status_code == 200, r.text
     assert r.json()["placeholders_created"] == 0
+
+
+# ── Charged amounts (2026-12-07): what the order came to, shown on the sample page ──
+
+TOTALS = {"subtotal": 537.3, "discount": 537.3, "total": 0.0,
+          "currency": "USD", "coupon_codes": ["accutest"]}
+
+
+def _money_order(**sample_money):
+    return {"orders": [{
+        "wp_order_id": 10180, "order_number": "WP-10180", "status": "order-submitted",
+        "customer": None, "billing": None, "shipping": None,
+        "wp_created_at": None, "wp_paid_at": None, "totals": TOTALS,
+        "samples": [{"senaite_sample_id": "P-6419", "line_item_ids": [28928], **sample_money}],
+    }]}
+
+
+def test_upsert_stores_the_charged_amounts(client, db_session):
+    db_session.add(LimsSample(sample_id="P-6419", client_order_number="WP-10180"))
+    db_session.commit()
+    with patch.dict(os.environ, {"ACCUMK1_INTERNAL_SERVICE_TOKEN": SVC_TOKEN}):
+        r = client.post(URL, json=_money_order(subtotal=537.3, charged_total=0.0), headers=HDR)
+    assert r.status_code == 200, r.text
+    assert db_session.query(LimsOrder).filter_by(wp_order_id=10180).one().wp_totals == TOTALS
+    row = db_session.query(LimsSample).filter_by(sample_id="P-6419").one()
+    assert float(row.wc_subtotal) == 537.3
+    # A free order is charged 0.00: stored as a value, not left empty.
+    assert row.wc_charged_total is not None and float(row.wc_charged_total) == 0.0
+
+
+def test_a_later_push_without_amounts_keeps_the_stored_ones(client, db_session):
+    db_session.add(LimsSample(sample_id="P-6419", client_order_number="WP-10180"))
+    db_session.commit()
+    older = _money_order()
+    del older["orders"][0]["totals"]
+    with patch.dict(os.environ, {"ACCUMK1_INTERNAL_SERVICE_TOKEN": SVC_TOKEN}):
+        client.post(URL, json=_money_order(subtotal=199.0, charged_total=179.1), headers=HDR)
+        r = client.post(URL, json=older, headers=HDR)
+    assert r.status_code == 200, r.text
+    assert db_session.query(LimsOrder).filter_by(wp_order_id=10180).one().wp_totals == TOTALS
+    row = db_session.query(LimsSample).filter_by(sample_id="P-6419").one()
+    assert (float(row.wc_subtotal), float(row.wc_charged_total)) == (199.0, 179.1)
+
+
+def test_sample_page_payload_carries_the_charged_amounts(client, db_session):
+    from order_money import order_money_payload
+    from sub_samples.lookup_models import SenaiteLookupResult
+
+    db_session.add(LimsSample(sample_id="P-6419", client_order_number="WP-10180"))
+    db_session.add(LimsSample(sample_id="P-0001", client_order_number="WP-1"))
+    db_session.commit()
+    with patch.dict(os.environ, {"ACCUMK1_INTERNAL_SERVICE_TOKEN": SVC_TOKEN}):
+        client.post(URL, json=_money_order(subtotal=537.3, charged_total=0.0), headers=HDR)
+
+    row = db_session.query(LimsSample).filter_by(sample_id="P-6419").one()
+    assert order_money_payload(db_session, row) == {
+        "wc_subtotal": 537.3, "wc_charged_total": 0.0, "order_totals": TOTALS}
+    # An order from before the amounts were sent, and a sample with no registry row.
+    old = db_session.query(LimsSample).filter_by(sample_id="P-0001").one()
+    empty = {"wc_subtotal": None, "wc_charged_total": None, "order_totals": None}
+    assert order_money_payload(db_session, old) == empty
+    assert order_money_payload(db_session, None) == empty
+    # Both sample-page reads go through this response model, which drops undeclared keys.
+    assert set(empty) <= set(SenaiteLookupResult.model_fields)
+
+
+def test_native_details_carries_the_charged_amounts(client, db_session):
+    from sub_samples.registry_details import build_native_details
+
+    db_session.add(LimsSample(sample_id="P-6419", client_order_number="WP-10180",
+                              external_lims_system="mk1", status="sample_due"))
+    db_session.commit()
+    with patch.dict(os.environ, {"ACCUMK1_INTERNAL_SERVICE_TOKEN": SVC_TOKEN}):
+        client.post(URL, json=_money_order(subtotal=537.3, charged_total=0.0), headers=HDR)
+    details = build_native_details(db_session, "P-6419")
+    assert (details.wc_subtotal, details.wc_charged_total) == (537.3, 0.0)
+    assert details.order_totals == TOTALS
+    assert details.field_sources["wc_charged_total"] == "mk1"

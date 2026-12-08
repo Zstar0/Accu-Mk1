@@ -4599,6 +4599,18 @@ export interface SenaiteLookupResult {
   sample_form_eligible?: boolean
   /** Liquid quantity (mL) the customer declared on the website order form. */
   liquid_volume_ml?: number | null
+  /** What the website order came to: this sample's lines before discount
+   *  codes and as charged, and the whole order's totals. All null on orders
+   *  placed before the amounts were sent. 0 is a real amount (a free order). */
+  wc_subtotal?: number | null
+  wc_charged_total?: number | null
+  order_totals?: {
+    subtotal?: number | null
+    discount?: number | null
+    total?: number | null
+    currency?: string | null
+    coupon_codes?: string[] | null
+  } | null
   /** Task 5: which LIMS owns this sample's canonical record — 'mk1' = native-
    *  born (Analytes card switches to Relabel-only mode); 'senaite' = legacy.
    *  Null when unresolved. */
