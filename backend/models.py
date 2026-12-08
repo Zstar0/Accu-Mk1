@@ -1433,6 +1433,11 @@ class LimsSample(Base):
     # Liquid quantity in mL the customer declared on the website order form.
     # Written at signal create only (sample_forms.service.apply_ordered_form).
     liquid_volume_ml: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3), nullable=True)
+    # What this sample's website order lines came to (order upsert, 2026-12-07):
+    # before discount codes, and as charged. NULL on orders from before then.
+    # Display only; nothing in the lab workflow reads these.
+    wc_subtotal: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
+    wc_charged_total: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
     external_lims_system: Mapped[Optional[str]] = mapped_column(String(50), default="senaite")
     client_id: Mapped[Optional[str]] = mapped_column(String(100))
     client_uid: Mapped[Optional[str]] = mapped_column(String(100))
@@ -1599,6 +1604,11 @@ class LimsOrder(Base):
     )
     wp_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     wp_paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The order's money as the website sent it (2026-12-07): subtotal, discount,
+    # total, currency, coupon_codes. A snapshot; a later refund is not reflected.
+    wp_totals: Mapped[Optional[dict]] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

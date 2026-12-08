@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.63.0 - 2026-12-07
+
+### Orders
+- **The sample page shows what the website order was charged.** Order Details has two new rows: "Charged (sample)", what this sample's order lines came to after discount codes (with the before-discount amount struck through when they differ), and "Order total", the whole order as charged, with any discount code. Every user can see them. They appear only on orders placed after the website starts sending the amounts; older orders show neither row. The amounts are as charged when the order was placed, so a later refund is not shown.
+
 ## v1.62.0 - 2026-12-07
 
 ### Website order builder

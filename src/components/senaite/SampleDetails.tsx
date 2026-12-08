@@ -2675,6 +2675,18 @@ function ControlRow({
   )
 }
 
+/** "$179.10" for the Order Details money rows; falls back to USD. */
+function formatOrderMoney(amount: number, currency?: string | null): string {
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: currency || 'USD',
+    }).format(amount)
+  } catch {
+    return `$${amount.toFixed(2)}`
+  }
+}
+
 function DataRow({
   label,
   value,
@@ -6055,6 +6067,48 @@ export function SampleDetails() {
                     value={data.vendor_name}
                     sourceGlyph={fieldGlyph('vendor_name', 'Vendor/Mfr')}
                   />
+                  {/* What the website charged. Absent on orders placed before
+                      the amounts were sent; $0.00 is a real charge. */}
+                  {data.wc_charged_total != null && (
+                    <DataRow
+                      label="Charged (sample)"
+                      value={
+                        <span title="This sample's order lines, after discount codes">
+                          {formatOrderMoney(
+                            data.wc_charged_total,
+                            data.order_totals?.currency
+                          )}
+                          {data.wc_subtotal != null &&
+                            data.wc_subtotal !== data.wc_charged_total && (
+                              <span className="ml-2 text-xs text-muted-foreground line-through">
+                                {formatOrderMoney(
+                                  data.wc_subtotal,
+                                  data.order_totals?.currency
+                                )}
+                              </span>
+                            )}
+                        </span>
+                      }
+                    />
+                  )}
+                  {data.order_totals?.total != null && (
+                    <DataRow
+                      label="Order total"
+                      value={
+                        <span title="The whole order as charged. A later refund is not shown here.">
+                          {formatOrderMoney(
+                            data.order_totals.total,
+                            data.order_totals.currency
+                          )}
+                          {(data.order_totals.coupon_codes?.length ?? 0) > 0 && (
+                            <span className="ml-2 text-xs text-muted-foreground">
+                              code {data.order_totals.coupon_codes?.join(', ')}
+                            </span>
+                          )}
+                        </span>
+                      }
+                    />
+                  )}
                   <DataRow
                     label="Shipping"
                     value={data.shipping_carrier}

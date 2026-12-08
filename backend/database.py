@@ -2566,6 +2566,11 @@ def _run_migrations():
         # Order entity (2026-08-28 design): WC line item ids a sample was
         # split from — the order<->sample line-item cross-reference.
         "ALTER TABLE lims_samples ADD COLUMN IF NOT EXISTS wc_line_item_ids JSONB",
+        # Charged amounts (2026-12-07): the order's money as the website sent it,
+        # and what each sample's lines came to. Display only.
+        "ALTER TABLE lims_orders ADD COLUMN IF NOT EXISTS wp_totals JSONB",
+        "ALTER TABLE lims_samples ADD COLUMN IF NOT EXISTS wc_subtotal NUMERIC(10,2)",
+        "ALTER TABLE lims_samples ADD COLUMN IF NOT EXISTS wc_charged_total NUMERIC(10,2)",
         # Order entity (Task 5, 2026-08-28 design): seed the flags module's
         # "order" item kind idempotently, mirroring the general_task seed above.
         """
