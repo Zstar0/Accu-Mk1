@@ -50,3 +50,12 @@ def test_key_stays_off_the_wire_without_text_or_hplc(db_session):
         doc = {}
         _add_page1_notes(db_session, parent, doc)
         assert doc == {}
+
+
+def test_macros_never_print_as_typed(db_session):
+    # Page 1 has no row to fill {lod} from: the macro resolves to nothing, the
+    # same rule the footnotes already follow.
+    _profile(db_session, NATIVE, coa_basis_note="{lod}", coa_method_text="HPLC-UV [LOD {lod}]",
+             coa_prep_text=None, coa_footnotes=None)
+    notes = _page1_notes(db_session, _parent(NATIVE))
+    assert notes["method_text"] == "HPLC-UV" and notes["basis_note"] is None

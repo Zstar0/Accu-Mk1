@@ -15,6 +15,7 @@ from coa.legacy_rows import build_legacy_rows
 from coa.native_sections import _section_footnotes, build_native_sections
 from coa.sample_meta import build_sample_meta
 from coa.source_setting import coa_generation_source
+from coa.text_macros import resolve
 
 log = logging.getLogger(__name__)
 
@@ -50,9 +51,11 @@ def _page1_notes(db, parent) -> dict | None:
     if prof is None:
         return None
     notes = {
-        "basis_note": (prof.coa_basis_note or "").strip() or None,
-        "method_text": (prof.coa_method_text or "").strip() or None,
-        "prep_text": (prof.coa_prep_text or "").strip() or None,
+        # Macros resolve against no values, as the footnotes below do: page 1
+        # has no row to fill {lod} from, so it never prints as typed.
+        "basis_note": (resolve(prof.coa_basis_note, {}) or "").strip() or None,
+        "method_text": (resolve(prof.coa_method_text, {}) or "").strip() or None,
+        "prep_text": (resolve(prof.coa_prep_text, {}) or "").strip() or None,
         "footnotes": _section_footnotes(prof.coa_footnotes, {}),
     }
     return notes if any(notes.values()) else None
