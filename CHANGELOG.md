@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.64.0 - 2026-12-08
+
+### COA
+- **The HPLC profile's method, prep, basis note and footnotes now reach the certificate.** Accu-Mk1 sends the text of the sample's HPLC analysis profile with every Generate COA, and the COA builder prints it on page 1 under the Identity / Quantity / Purity rows (single and blend) and on the digital COA. A profile with no text changes nothing.
+- **Saving the HPLC profile refuses text that cannot fit page 1.** Eight lines fit. A longer text is refused at the save with a message that says how many lines it needs, so it can no longer block Generate COA later.
+
 ## v1.63.0 - 2026-12-07
 
 ### Orders

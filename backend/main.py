@@ -21943,6 +21943,22 @@ def _validate_coa_text_macros(fields: dict) -> None:
             raise HTTPException(400, "COA text macros are not filled in footnote labels")
 
 
+def _validate_page1_fit(key: str, fields: dict) -> None:
+    """The HPLC profile's COA text prints on page 1 of every HPLC certificate
+    and COABuilder refuses a certificate whose text cannot fit. Refuse it at
+    the save instead, where the person typing it sees why."""
+    from catalog.hplc_keys import LEGACY_HPLC_KEY, NATIVE_HPLC_KEY
+    from coa.page1_fit import MAX_LINES, page1_line_count
+    if key not in (NATIVE_HPLC_KEY, LEGACY_HPLC_KEY):
+        return
+    n = page1_line_count(fields.get("coa_basis_note"), fields.get("coa_method_text"),
+                         fields.get("coa_prep_text"), fields.get("coa_footnotes"))
+    if n > MAX_LINES:
+        raise HTTPException(
+            400, f"The method, prep, basis and footnote text needs {n} lines on page 1 "
+                 f"of the certificate and {MAX_LINES} fit. Shorten it.")
+
+
 @app.get("/analysis-profiles", response_model=list[AnalysisProfileResponse])
 async def get_analysis_profiles(db: Session = Depends(get_db), _current_user=Depends(get_current_user)):
     from models import AnalysisProfile
@@ -21978,6 +21994,7 @@ async def create_analysis_profile(
         )
     _validate_coa_footnotes(data.coa_footnotes)
     _validate_coa_text_macros(data.model_dump())
+    _validate_page1_fit(data.key, data.model_dump())
     existing = db.execute(
         select(AnalysisProfile).where(AnalysisProfile.key == data.key)
     ).scalar_one_or_none()
@@ -22068,6 +22085,9 @@ async def update_analysis_profile(
     if "coa_footnotes" in fields:
         _validate_coa_footnotes(fields["coa_footnotes"])
     _validate_coa_text_macros(fields)
+    _P1 = ("coa_basis_note", "coa_method_text", "coa_prep_text", "coa_footnotes")
+    if any(k in fields for k in _P1):  # only when this save touches the text
+        _validate_page1_fit(p.key, {k: fields[k] if k in fields else getattr(p, k) for k in _P1})
     # Task 11: reject an unknown sla_tier_id with a 400. An explicit null
     # (present in `fields` thanks to exclude_unset) is legal — it clears the
     # profile's own tier and falls back to inheriting the group's tier.
