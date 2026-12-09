@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.64.1 - 2026-12-08
+
+### Build
+- **The backend's event-loop library is pinned to the version production ran before 1.64.0.** The 1.64.0 build picked up uvloop 0.24.0 over 0.23.0 without review. Nothing a user sees changes.
+
 ## v1.64.0 - 2026-12-08
 
 ### COA

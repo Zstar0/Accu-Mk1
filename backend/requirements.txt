@@ -1,5 +1,6 @@
 fastapi==0.115.0
 uvicorn[standard]==0.32.0
+uvloop==0.23.0  # transitive (uvicorn[standard]); pinned to the version prod 1.63.0 runs (2026-12-08); bump intentionally
 sqlalchemy==2.0.35
 pydantic[email]==2.9.0
 watchdog>=3.0.0
