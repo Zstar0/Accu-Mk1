@@ -40,7 +40,8 @@ def _page1_notes(db, parent) -> dict | None:
     """
     from models import AnalysisProfile
 
-    snap = parent.catalog_snapshot if isinstance(parent.catalog_snapshot, dict) else {}
+    snap = getattr(parent, "catalog_snapshot", None)
+    snap = snap if isinstance(snap, dict) else {}
     keys = {p.get("key") for p in (snap.get("profiles") or []) if isinstance(p, dict)}
     key = next((k for k in (NATIVE_HPLC_KEY, LEGACY_HPLC_KEY) if k in keys), None)
     if key is None:
