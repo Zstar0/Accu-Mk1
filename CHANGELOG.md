@@ -4,7 +4,7 @@
 
 ### Lab tools
 - **AccuMol predicts NMR.** A new NMR button opens a panel under the drawing with predicted 1H, 13C, HSQC, COSY, TOCSY and HMBC spectra for the selected structure, in a choice of solvents. The values are estimates for an unstructured peptide; the panel says so and lists its sources.
-- **A measured Bruker spectrum can be laid under the prediction.** Open the zipped Bruker folder from the NMR panel.
+- **A measured Bruker spectrum can be laid under the prediction.** "Open Bruker data" in the NMR panel takes an experiment folder or a .zip. The files are read in the browser; nothing is uploaded.
 - **AccuMol has a ring tool**, and it now starts on a blank page. The examples are in the Library menu.
 
 ## v1.65.0 - 2026-12-10
