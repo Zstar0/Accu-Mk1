@@ -248,7 +248,7 @@ describe('AppSidebar — Customers entry (Phase 29-03)', () => {
     )
     renderSidebar()
     const link = screen.getByRole('link', { name: 'AccuMol' })
-    expect(link).toHaveAttribute('href', '/lab-tools/tools/accumol/')
+    expect(link).toHaveAttribute('href', '/lab-tools/tools/accumol/index.html')
     expect(link).toHaveAttribute('target', '_blank')
   })
 })

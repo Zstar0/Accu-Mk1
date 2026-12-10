@@ -1,0 +1,21 @@
+[
+  { "id": "gGlu2_C20diacid", "label": "γGlu-γGlu-C20 diacid", "formula": "C30H50N2O9", "attachTo": ["Lys"],
+    "smiles": "C(=O)CC[C@H](NC(=O)CC[C@H](NC(=O)CCCCCCCCCCCCCCCCCCC(=O)O)C(=O)O)C(=O)O",
+    "aliases": ["γGlu-γGlu-C20-diacid", "gGlu2-C20 diacid", "γGlu2-C20 diacid"],
+    "source": "handoff §4.3 (eloralintide Lys26: 2 × γGlu + C20 diacid = C30H50N2O9); IUPAC 3AA-9.3 (γ-glutamyl). SMILES is the fragment bonded at Lys ε-N: γGlu1 acyl (C-5 carbonyl first), its α-N acylated by γGlu2, whose α-N carries HOOC-(CH2)18-CO-; both Glu are L" },
+  { "id": "gGlu", "label": "γGlu", "formula": "C5H7NO3", "attachTo": ["Lys"], "smiles": null,
+    "aliases": ["gammaGlu", "γ-Glu"],
+    "source": "handoff §4.3 (γGlu acylation of an amine, per γGlu)" },
+  { "id": "C20diacid", "label": "C20 diacid", "formula": "C20H36O3", "attachTo": ["Lys"], "smiles": null,
+    "aliases": ["icosanedioyl", "eicosanedioyl"],
+    "source": "handoff §4.3 (icosanedioyl mono-amide, HOOC-(CH2)18-CO-)" },
+  { "id": "phospho", "label": "P", "formula": "HPO3", "attachTo": ["Ser", "Thr", "Tyr"], "smiles": null,
+    "aliases": ["phospho", "phosphorylation", "PO3H2"],
+    "source": "handoff §4.3; IUPAC 3AA-17.2 (Ser(P) notation)" },
+  { "id": "oxidation", "label": "O", "formula": "O", "attachTo": ["Met"], "smiles": null,
+    "aliases": ["ox", "oxidation", "sulfoxide"],
+    "source": "handoff §4.3 (Met oxidation)" },
+  { "id": "deamidation", "label": "deamidated", "formula": "H-1N-1O", "attachTo": ["Asn", "Gln"], "smiles": null,
+    "aliases": ["deamidation", "deamid"],
+    "source": "handoff §4.3 (Asn/Gln deamidation, +O -N -H, +0.98402)" }
+]

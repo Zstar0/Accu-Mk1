@@ -176,7 +176,7 @@ const navItems: NavItem[] = [
       {
         id: 'accumol',
         label: 'AccuMol',
-        href: '/lab-tools/tools/accumol/',
+        href: '/lab-tools/tools/accumol/index.html',
       },
     ],
   },

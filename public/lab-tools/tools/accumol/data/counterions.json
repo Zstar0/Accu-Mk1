@@ -1,0 +1,8 @@
+[
+  { "name": "acetate", "smiles": "CC(=O)O", "aliases": ["CC(=O)[O-]"],
+    "source": "plan Task 3 (acetic acid as RDKit canonical SMILES; common peptide salt form)" },
+  { "name": "trifluoroacetate (TFA)", "smiles": "O=C(O)C(F)(F)F", "aliases": ["O=C([O-])C(F)(F)F"],
+    "source": "plan Task 3 (trifluoroacetic acid as RDKit canonical SMILES; HPLC purification salt)" },
+  { "name": "chloride", "smiles": "Cl", "aliases": ["[Cl-]"],
+    "source": "plan Task 3 (HCl as RDKit canonical SMILES; hydrochloride salt)" }
+]
