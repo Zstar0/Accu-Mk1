@@ -1,0 +1,304 @@
+/* Accumark Lab Tools — shared baseline.
+   Every tool links this file: <link rel="stylesheet" href="../../theme.css">
+   Tool-specific styles go in a <style> block in that tool's index.html.
+   Change colors here by editing the tokens, never by hardcoding hex in a tool. */
+
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Libre+Baskerville:wght@700&display=swap");
+
+:root {
+  /* ground + ink */
+  --bg: #f7f4f3;
+  --surface: #ffffff;
+  --surface-2: #faf7f6;   /* table headers, calculated cells */
+  --ink: #1c1415;
+  --muted: #6e6062;
+  --line: #e4dcdb;
+  --line-strong: #c9bcbb;
+
+  /* accent (interactive things only) */
+  --accent: #b3121c;
+  --accent-ink: #ffffff;
+  --accent-soft: #fbe6e7;
+
+  /* title glow (decoration only) */
+  --glow-color: rgba(179, 18, 28, 0.35);
+  --hero-glow: rgba(179, 18, 28, 0.07);
+  --display-fill: var(--accent);   /* title letters: solid in light, outlined neon in dark */
+
+  /* semantic (results only, never decoration) */
+  --good: #1f8a4c;
+  --good-soft: #e3f3e9;
+  --bad: #b3261e;
+  --bad-soft: #f9e5e3;
+  --warn: #9a5b00;
+  --warn-soft: #fbeedb;
+
+  /* structure drawings (peptide-draw): heteroatom colours and the bridge
+     highlight. The only element colours in the repo; C and H use --ink. */
+  --atom-n: #2457c5;
+  --atom-o: #c0262d;
+  --atom-s: #a37d00;
+  --bridge: #c9a227;
+
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --display: "Libre Baskerville", Georgia, "Times New Roman", serif; /* stand-in for the Stranger Things title face */
+
+  --radius: 6px;
+  --shadow: 0 1px 2px rgba(27, 31, 38, 0.06), 0 4px 16px rgba(27, 31, 38, 0.05);
+  color-scheme: light dark;
+}
+
+/* Dark: follows the system setting unless the page sets data-theme on <html>
+   (theme.js does this from the light/dark button). Same tokens in both blocks. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0a0707;
+    --surface: #130d0e;
+    --surface-2: #1a1213;
+    --ink: #f3e9e7;
+    --muted: #a99491;
+    --line: #2a1d1e;
+    --line-strong: #47302f;
+    --accent: #ec2b32;
+    --accent-ink: #160405;
+    --accent-soft: #3b0f12;
+    --glow-color: rgba(236, 43, 50, 0.65);
+    --hero-glow: rgba(236, 43, 50, 0.16);
+    --display-fill: transparent;
+    --good: #5ccb82;
+    --good-soft: #17301f;
+    --bad: #ff8a80;
+    --bad-soft: #3a1c1a;
+    --warn: #f0b458;
+    --warn-soft: #3a2a10;
+    --atom-n: #7ea6f5;
+    --atom-o: #f2777c;
+    --atom-s: #e0b94a;
+    --bridge: #d9b23c;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.3);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0a0707;
+  --surface: #130d0e;
+  --surface-2: #1a1213;
+  --ink: #f3e9e7;
+  --muted: #a99491;
+  --line: #2a1d1e;
+  --line-strong: #47302f;
+  --accent: #ec2b32;
+  --accent-ink: #160405;
+  --accent-soft: #3b0f12;
+  --glow-color: rgba(236, 43, 50, 0.65);
+  --hero-glow: rgba(236, 43, 50, 0.16);
+  --display-fill: transparent;
+  --good: #5ccb82;
+  --good-soft: #17301f;
+  --bad: #ff8a80;
+  --bad-soft: #3a1c1a;
+  --warn: #f0b458;
+  --warn-soft: #3a2a10;
+  --atom-n: #7ea6f5;
+  --atom-o: #f2777c;
+  --atom-s: #e0b94a;
+  --bridge: #d9b23c;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.3);
+  color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html { font-size: 16px; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+main {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+h1, h2, h3 { margin: 0; line-height: 1.2; text-wrap: balance; }
+h1 { font-size: 1.75rem; font-weight: 600; }
+h2 { font-size: 1.125rem; font-weight: 600; }
+p { margin: 0; }
+code { font-family: var(--mono); font-size: 0.9em; }
+
+.eyebrow {
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.muted { color: var(--muted); }
+
+header { display: flex; flex-direction: column; gap: 6px; }
+
+/* ---------- controls ---------- */
+button, .button {
+  font: inherit;
+  font-weight: 500;
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+button:hover, .button:hover { filter: brightness(1.08); }
+button.secondary, .button.secondary {
+  background: transparent;
+  color: var(--accent);
+}
+button.secondary:hover, .button.secondary:hover { background: var(--accent-soft); filter: none; }
+.button { display: inline-block; }
+button:disabled { opacity: 0.5; cursor: default; filter: none; }
+button:focus-visible, .dropzone:focus-within, input:focus-visible, select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input[type="text"], input[type="number"], select {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: 0.875rem; font-weight: 500; }
+
+/* ---------- drop zone ---------- */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 40px 24px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--muted);
+  cursor: pointer;
+  text-align: center;
+}
+.dropzone:hover, .dropzone.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.dropzone strong { color: var(--ink); font-weight: 500; }
+.dropzone input { display: none; }
+
+/* ---------- summary strip ---------- */
+.stats {
+  display: flex;
+  gap: 32px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.stat { display: flex; flex-direction: column; gap: 2px; }
+.stat .value { font-family: var(--mono); font-size: 1.5rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.stat .label { font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.stat.good .value { color: var(--good); }
+.stat.bad .value { color: var(--bad); }
+
+/* ---------- results panel ---------- */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.table-wrap { overflow-x: auto; }
+
+table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+th, td { padding: 10px 16px; text-align: left; white-space: nowrap; }
+th {
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+td { border-top: 1px solid var(--line); }
+tr:first-child td { border-top: 0; }
+td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+td.id { font-family: var(--mono); }
+
+/* ---------- verdict chips ---------- */
+.chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.chip.pass { background: var(--good-soft); color: var(--good); }
+.chip.fail { background: var(--bad-soft); color: var(--bad); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+
+/* ---------- misc ---------- */
+[hidden] { display: none !important; }
+
+/* Print is always light, whatever the screen mode. The three selectors cover
+   no data-theme, data-theme set, and the system-dark rule above. */
+@media print {
+  :root, :root[data-theme], :root:not([data-theme]) {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f4f6f8;
+    --ink: #000000;
+    --muted: #4a5360;
+    --line: #c9d0d8;
+    --line-strong: #8f99a5;
+    --accent: #b3121c;
+    --accent-ink: #ffffff;
+    --accent-soft: #fbe6e7;
+    --glow-color: transparent;
+    --hero-glow: transparent;
+    --display-fill: #b3121c;
+    --good: #1f8a4c;
+    --good-soft: #e3f3e9;
+    --bad: #b3261e;
+    --bad-soft: #f9e5e3;
+    --warn: #9a5b00;
+    --warn-soft: #fbeedb;
+    --atom-n: #2457c5;
+    --atom-o: #c0262d;
+    --atom-s: #a37d00;
+    --bridge: #c9a227;
+    --shadow: none;
+    color-scheme: light;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button, .dropzone { transition: background 120ms, border-color 120ms, filter 120ms; }
+}
