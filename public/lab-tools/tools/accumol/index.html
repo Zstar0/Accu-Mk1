@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AccuMol</title>
+  <script src="../../theme.js"></script>
+  <link rel="stylesheet" href="../../theme.css">
+  <link rel="stylesheet" href="app.css">
+  <!-- The build pipeline (parse, perceive, layout, masses, hand edits) runs in
+       worker.js. The page loads only what it needs to show results, draw the
+       SVG, select, export and save; each lib file sets a window.Peptide*
+       global. Order matters. -->
+  <script src="lib/elements.js"></script>
+  <script src="lib/formula.js"></script>
+  <script src="lib/molgraph.js"></script>
+  <script src="lib/edit.js"></script>
+  <script src="lib/view.js"></script>
+  <script src="lib/ui.js"></script>
+  <script src="lib/annotate.js"></script>
+  <script src="lib/project.js"></script>
+  <script src="lib/page.js"></script>
+  <script src="lib/cdxml.js"></script>
+  <!-- Structure engine: RDKit.js (vendored, pinned; wasm loaded from vendor/). -->
+  <script src="vendor/RDKit_minimal.js"></script>
+  <script src="lib/engine.js"></script>
+  <!-- 3D viewer: 3Dmol.js (vendored, pinned). The 3D geometry is computed in
+       worker3d.js (OpenChemLib, lib/conformer.js). -->
+  <script src="vendor/3Dmol-min.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div>
+        <span class="eyebrow">Accumark lab tools · Peptides</span>
+        <h1>AccuMol</h1>
+      </div>
+      <button type="button" class="secondary small" data-theme-toggle>Dark mode</button>
+    </header>
+
+    <!-- Input bar -->
+    <section class="inputbar panel">
+      <div class="bar">
+        <textarea id="input" rows="1" spellcheck="false" autocomplete="off"
+          aria-label="Sequence or SMILES"
+          placeholder="Sequence (H-Asp-Arg-Val-… or DRVYIHPF) or a pasted SMILES"></textarea>
+        <button type="button" id="build" title="Build into the active structure (or the first one)">Build</button>
+        <button type="button" id="newstruct" class="secondary" title="Build as a new structure, to the right of the others" disabled>New structure</button>
+        <select id="library" aria-label="Built-in library" disabled>
+          <option value="">Library…</option>
+        </select>
+      </div>
+      <div class="subbar">
+        <button type="button" id="xtoggle" class="link" aria-expanded="false" aria-controls="xwrap">Cross-check with SMILES</button>
+        <span id="source" class="muted small" hidden></span>
+      </div>
+      <div id="xwrap" class="xwrap" hidden>
+        <textarea id="xcheck" rows="2" spellcheck="false" aria-label="SMILES to compare with the typed sequence"
+          placeholder="Supplier SMILES to compare with the sequence above"></textarea>
+        <div class="xrow">
+          <button type="button" id="xrun" class="secondary small">Compare</button>
+          <span id="xresult" class="small" role="status"></span>
+        </div>
+      </div>
+      <div id="error" class="error" role="alert" hidden></div>
+    </section>
+
+    <!-- Residue chips with bridge arcs -->
+    <section id="chips" class="chips panel" aria-label="Residues">
+      <div class="chip-scroll">
+        <svg id="chip-arcs" class="arcs" aria-hidden="true"></svg>
+        <div id="chip-row" class="chip-row"></div>
+      </div>
+    </section>
+
+    <div class="work">
+      <!-- Canvas -->
+      <section class="canvas panel" aria-label="Structure">
+        <div class="canvas-bar">
+          <div class="tools">
+            <div class="seg" role="group" aria-label="Structure view">
+              <button type="button" id="dim2" class="secondary small toggle-btn" aria-pressed="true">2D</button>
+              <button type="button" id="dim3" class="secondary small toggle-btn" aria-pressed="false"
+                title="3D view of a computed conformer (OpenChemLib); drag to rotate, scroll to zoom">3D</button>
+            </div>
+            <button type="button" id="showall" class="secondary small" hidden>Show all</button>
+            <button type="button" id="editmode" class="secondary small toggle-btn" aria-pressed="false"
+              title="Edit mode: click an atom for elements, click a bond to change its order, shift-click a bond to delete it, drag from atom to atom to bond them">Edit</button>
+            <button type="button" id="undo" class="secondary small" title="Undo (Ctrl+Z)" disabled>Undo</button>
+            <button type="button" id="redo" class="secondary small" title="Redo (Ctrl+Y)" disabled>Redo</button>
+          </div>
+          <div class="tools">
+            <label class="small toggle" id="cipwrap"><input type="checkbox" id="cip"> R/S labels</label>
+            <label class="small toggle" id="h3wrap" hidden><input type="checkbox" id="h3"> H atoms</label>
+            <details id="export" class="menu">
+              <summary id="export-btn" class="button secondary small" role="button">Export</summary>
+              <div class="menu-list" role="menu">
+                <button type="button" role="menuitem" data-export="mol">Molfile (.mol)</button>
+                <button type="button" role="menuitem" data-export="sdf">SDF with name and formula (.sdf)</button>
+                <button type="button" role="menuitem" data-export="sdfall">SDF, every structure (.sdf)</button>
+                <button type="button" role="menuitem" data-export="cdxml">ChemDraw (.cdxml)</button>
+                <button type="button" role="menuitem" data-export="smi">SMILES (.smi)</button>
+                <button type="button" role="menuitem" data-export="inchi">InChI and InChIKey (.txt)</button>
+                <button type="button" role="menuitem" data-export="svg">SVG image (.svg)</button>
+                <button type="button" role="menuitem" data-export="png">PNG image, 2× (.png)</button>
+                <label class="small menucheck" title="SVG, PNG (150 dpi, 6000 × 6000 px) and ChemDraw exports fill a 40 × 40 in page, drawing centred with 1 in margins"><input type="checkbox" id="poster"> Poster size, 40 × 40 in</label>
+              </div>
+            </details>
+            <button type="button" id="save" class="secondary small" title="Download the page as a .peptide.json project">Save</button>
+            <button type="button" id="open" class="secondary small" title="Open a .peptide.json project, .mol, .sdf or ChemDraw .cdx / .cdxml (or drop it on the page)">Open</button>
+            <button type="button" id="addpage" class="secondary small" title="Add a .peptide.json project, .mol, .sdf or ChemDraw .cdx / .cdxml to the current page, to the right of what is there">Add to page</button>
+            <input type="file" id="file" accept=".json,.mol,.sdf,.sd,.cdxml,.cdx" hidden>
+          </div>
+        </div>
+        <p id="edithint" class="edithint muted small" hidden>Edit mode: click an atom to change or delete it, click a bond to cycle 1 → 2 → 3, shift-click a bond to delete it, drag from atom to atom to bond them. Right-click a chip to swap or rename it.</p>
+        <p id="toolhint" class="edithint toolhint small" role="status" hidden></p>
+        <div id="stage" class="stage">
+          <!-- Icon strip (2D only). app.js draws the icons; a corner mark opens
+               a flyout of variants (click the mark, or press and hold). -->
+          <div id="toolstrip" class="toolstrip" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical">
+            <button type="button" class="tool" data-tool="select" data-flyout="select" aria-pressed="true" aria-label="Select (V)" title="Select (V): click or drag a box to select, drag a selection to move it. Press ↓ or hold for options: marquee or lasso"><span class="flymark" aria-hidden="true"></span></button>
+            <button type="button" class="tool" data-tool="bond" data-flyout="bond" aria-pressed="false" aria-label="Bond (B)" title="Bond (B): click empty page for a new bond, click an atom to extend it, drag from an atom to draw a bond, click a bond to change it. Press ↓ or hold for options: single, double, triple, wedge or hash"><span class="flymark" aria-hidden="true"></span></button>
+            <button type="button" class="tool" data-tool="chain" aria-pressed="false" aria-label="Chain (C)" title="Chain (C): drag from an atom or empty page to draw a zig-zag carbon chain (Esc cancels)"></button>
+            <button type="button" class="tool" data-tool="atom" data-flyout="atom" aria-pressed="false" aria-label="Atom (L)" title="Atom (L): click an atom to change its element, click empty page for a new atom. Press ↓ or hold for options: C, H, N, O, S, P, F, Cl, Br, I, charge + or −"><span class="flymark" aria-hidden="true"></span></button>
+            <button type="button" class="tool" data-tool="erase" aria-pressed="false" aria-label="Eraser (E)" title="Eraser (E)"></button>
+            <button type="button" class="tool" data-tool="text" aria-pressed="false" aria-label="Text (T)" title="Text (T)"></button>
+            <button type="button" class="tool" data-tool="arrow" data-flyout="arrow" aria-pressed="false" aria-label="Arrow (A)" title="Arrow (A). Press ↓ or hold for options: reaction, equilibrium, retrosynthetic, resonance or curved"><span class="flymark" aria-hidden="true"></span></button>
+            <button type="button" class="tool" data-tool="pan" aria-pressed="false" aria-label="Pan (Space or H)" title="Pan (Space or H): drag to move the drawing (middle-drag works with any tool)"></button>
+          </div>
+          <div id="drawing" class="drawing"></div>
+        </div>
+        <div id="zoombar" class="zoombar" role="toolbar" aria-label="Zoom" hidden>
+          <button type="button" id="zoomout" class="secondary small" title="Zoom out (−, or scroll down)" aria-label="Zoom out">−</button>
+          <span id="zoomlevel" class="zoomlevel muted small" aria-live="polite">100%</span>
+          <button type="button" id="zoomin" class="secondary small" title="Zoom in (+, or scroll up)" aria-label="Zoom in">+</button>
+          <button type="button" id="zoomfit" class="secondary small" title="Fit the drawing, or the selection (0)">Fit</button>
+        </div>
+        <div id="view3d" class="view3d" hidden>
+          <div id="mol3d" class="mol3d" aria-label="3D structure, computed conformer"></div>
+          <div id="msg3d" class="msg3d muted" role="status" hidden><span id="spin3d" class="spinner" aria-hidden="true"></span><span id="msg3d-text"></span></div>
+          <p class="note3d small">Computed geometry — not an experimental conformation</p>
+        </div>
+        <div id="busy" class="busy" hidden><span class="spinner" aria-hidden="true"></span><span id="busy-text"></span></div>
+      </section>
+
+      <!-- Side panel -->
+      <aside id="side" class="side panel" aria-label="Formula and masses"></aside>
+    </div>
+  </div>
+</body>
+</html>

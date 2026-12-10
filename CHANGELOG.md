@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.65.0 - 2026-12-10
+
+### Lab tools
+- **AccuMol is in the sidebar.** AccuMark Tools has a new AccuMol item. It opens Josh's peptide structure and mass tool in a new tab: type a sequence or paste a SMILES and it draws the structure and gives the formula, the monoisotopic and average mass, the charge states and the isotope pattern. It runs entirely in the browser and saves nothing to Accu-Mk1.
+
 ## v1.64.1 - 2026-12-08
 
 ### Build

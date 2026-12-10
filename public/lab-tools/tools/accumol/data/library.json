@@ -1,0 +1,14 @@
+[
+  {
+    "name": "Compound 3 (Darling 2024)",
+    "kind": "sequence",
+    "text": "H-Asp-Arg-Val-D-Cys-Ile-His-Cys-OH (Cys4–Cys7, S,S′-methylene thioacetal bridge)",
+    "source": "Darling et al., Chem. Eur. J. 2024, e202401654, compound 3"
+  },
+  {
+    "name": "Eloralintide (Cayman SMILES)",
+    "kind": "smiles",
+    "text": "OC1=CC=C(C[C@H](NC([C@@H](NC([C@@H](NC([C@@H](NC(CNC([C@@H](NC([C@@H](NC([C@@H](NC([C@H]2N(CCC2)C([C@H]3N(CCC3)C([C@@H](NC([C@@H](NC([C@H]4N(CCC4)C(CNC([C@@H](NC([C@@H](N(C)C([C@@H](NC([C@@H](NC([C@@H](NC([C@@H](NC([C@@H](NC([C@@H](NC([C@@](C)(NC([C@@H](NC([C@@H](NC([C@@H](NC([C@@H](NC(CNC([C@@H](NC([C@@H](NC([C@@H](NC([C@@H](NC([C@@H](NC([C@@H](NC([C@@H](NC5=O)CC(N)=O)=O)[C@@H](C)O)=O)C)=O)[C@@H](C)O)=O)CSCSC[C@@H]5NC(CC[C@H](N)C(O)=O)=O)=O)C)=O)[C@@H](C)O)=O)=O)CCCN)=O)CC(C)C)=O)C)=O)CCC(O)=O)=O)CC6=CC=CC=C6)=O)CC(C)C)=O)C(C)C)=O)CCCNC(N)=N)=O)CO)=O)CO)=O)CC(N)=O)=O)CC(N)=O)=O)CC7=CC=CC=C7)=O)=O)=O)CCCCNC(CC[C@H](NC(CC[C@H](NC(CCCCCCCCCCCCCCCCCCC(O)=O)=O)C(O)=O)=O)C(O)=O)=O)=O)CC(C)C)=O)=O)=O)[C@@H](C)O)=O)CCC(O)=O)=O)C(C)C)=O)=O)CO)=O)CC(N)=O)=O)[C@@H](C)O)=O)C(N)=O)C=C1.CC(O)=O",
+    "source": "Cayman Chemical item 45770 SMILES"
+  }
+]
