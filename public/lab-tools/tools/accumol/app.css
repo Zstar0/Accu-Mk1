@@ -32,7 +32,7 @@
 }
 
 .app {
-  max-width: 1600px;
+  max-width: none; /* use the full window width */
   margin: 0 auto;
   padding: 20px 24px 32px;
   display: flex;
@@ -239,6 +239,12 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; 
 .drawing svg .focused path:not([class]),
 .drawing svg .focused .CIP_Code { opacity: 0.25; }
 /* The active structure, while the page has more than one */
+.drawing svg .cmp-box {
+  fill: none; stroke-width: 2.5px; stroke-dasharray: 7 4; vector-effect: non-scaling-stroke; pointer-events: none;
+}
+.drawing svg .cmp-box.m-0 { stroke: var(--atom-n); } .drawing svg .cmp-box.m-1 { stroke: var(--atom-s); }
+.drawing svg .cmp-box.m-2 { stroke: color-mix(in srgb, var(--atom-n) 45%, var(--accent)); }
+.drawing svg .cmp-box.m-3 { stroke: color-mix(in srgb, var(--atom-n) 50%, var(--atom-s)); }
 .drawing svg .active-box {
   fill: none; stroke: var(--accent); stroke-width: 1px; opacity: 0.4;
   vector-effect: non-scaling-stroke; pointer-events: none;
@@ -389,7 +395,11 @@ body.dropping .app { outline: 2px dashed var(--accent); outline-offset: -6px; bo
 }
 .flyout button:hover, .flyout button[aria-checked="true"] { background: var(--accent-soft); filter: none; }
 .toolhint { color: var(--accent); }
-.drawing.tool-erase, .drawing.tool-arrow, .drawing.tool-bond, .drawing.tool-chain, .drawing.tool-atom { cursor: crosshair; }
+.drawing.tool-erase, .drawing.tool-arrow, .drawing.tool-bond, .drawing.tool-chain, .drawing.tool-ring, .drawing.tool-atom { cursor: crosshair; }
+.drawing svg .hovermark { fill: var(--accent); fill-opacity: 0.22; stroke: var(--accent); stroke-opacity: 0.5; stroke-width: 1px; vector-effect: none; }
+.drawing svg .hovermark.bondmark { fill: none; stroke-width: 8px; stroke-opacity: 0.3; stroke-linecap: round; }
+.drawing svg .ringpreview { fill: var(--accent); fill-opacity: 0.06; stroke: var(--accent); stroke-opacity: 0.45; stroke-width: 2px; stroke-linejoin: round; vector-effect: none; }
+.drawing svg .bondpreview polygon { fill: var(--accent); fill-opacity: 0.06; stroke: var(--accent); stroke-opacity: 0.7; stroke-width: 2px; stroke-linejoin: round; vector-effect: none; }
 .drawing svg .bondpreview polyline { fill: none; stroke: var(--accent); stroke-width: 2px; stroke-opacity: 0.7; stroke-linecap: round; stroke-linejoin: round; vector-effect: none; }
 .drawing svg .bondpreview text { fill: var(--accent); font: 600 12px system-ui, sans-serif; }
 .drawing.tool-text { cursor: text; }
@@ -470,3 +480,176 @@ body.dropping .app { outline: 2px dashed var(--accent); outline-offset: -6px; bo
 .textbar .swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
 .textbar .sep { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
 .textbar select { font-size: 0.75rem; padding: 2px 4px; }
+
+/* ---------- Predicted NMR panel (lib/nmrpanel.js) ----------
+   Colours: tokens only. The named palette below is the one place the
+   molecule colours are chosen: the subject is the accent, compared structures
+   take the heteroatom tokens and mixes of them. */
+.nmr {
+  --nmr-sub: var(--accent);
+  --nmr-0: var(--atom-n);
+  --nmr-1: var(--atom-s);
+  --nmr-2: color-mix(in srgb, var(--atom-n) 45%, var(--accent));
+  --nmr-3: color-mix(in srgb, var(--atom-n) 50%, var(--atom-s));
+  padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px; overflow: visible;
+}
+.nmr[hidden] { display: none; }
+.nmr .m-sub { color: var(--nmr-sub); }
+.nmr .m-0 { color: var(--nmr-0); } .nmr .m-1 { color: var(--nmr-1); }
+.nmr .m-2 { color: var(--nmr-2); } .nmr .m-3 { color: var(--nmr-3); }
+.nmr .m-off { color: var(--line-strong); }
+.nmr .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: currentColor; flex: none; }
+.nmr .sw.ringsw { background: transparent; border: 1.5px solid var(--ink); width: 11px; height: 11px; box-shadow: 0 0 5px color-mix(in srgb, var(--ink) 40%, transparent); }
+.nmr-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.nmr-title { font-size: 1.05rem; margin: 0; letter-spacing: 0.01em; }
+.nmr-subject { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.nmr-subject-name { font-weight: 600; max-width: 38ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nmr-head-end { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
+.nmr-banner {
+  margin: 0; padding: 7px 12px; border-radius: var(--radius); font-size: 0.8125rem;
+  background: var(--accent-soft); border-left: 3px solid var(--accent); color: var(--ink);
+}
+.nmr-banner a, .nmr-link { color: var(--accent); font-weight: 600; margin-left: 4px; }
+.nmr-link { appearance: none; background: none; border: 0; padding: 0; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.nmr-sources { max-width: min(640px, 92vw); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); padding: 14px 18px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); }
+.nmr-sources::backdrop { background: rgba(0, 0, 0, 0.35); }
+.nmr-sources h3 { margin: 0 0 6px; font-size: 1rem; }
+.nmr-sources-list { margin: 8px 0; padding-left: 18px; display: grid; gap: 8px; font-size: 0.8125rem; }
+.nmr-sources-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.nmr-controls { display: flex; gap: 14px; flex-wrap: wrap; align-items: stretch; }
+.nmr-group { border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 12px 8px; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; background: var(--surface-2); min-width: 0; }
+.nmr-group legend { font-size: 0.75rem; color: var(--muted); padding: 0 6px; }
+.nmr-tick { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; cursor: pointer; min-width: 0; }
+.nmr-tick input { accent-color: var(--accent); }
+.nmr-cmp-name { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nmr-status { margin: 0; display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+.nmr-status[hidden] { display: none; }
+.nmr-empty { margin: 8px 0; }
+
+.nmr-ranking[hidden] { display: none; }
+.nmr-ranking { display: flex; flex-direction: column; gap: 6px; }
+.nmr-rank-head { margin: 0; }
+.nmr-rank-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+.nmr-rank { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px 10px; background: var(--surface-2); }
+.nmr-rank-title { margin: 0 0 2px; display: flex; align-items: center; gap: 7px; font-size: 0.8125rem; color: var(--ink); flex-wrap: wrap; }
+.nmr-rank-best { margin: 0 0 6px; color: var(--muted); }
+.nmr-rank-list { display: flex; flex-direction: column; gap: 2px; }
+.nmr-rank-row {
+  display: grid; grid-template-columns: 74px 1fr 70px; gap: 8px; align-items: center; text-align: left;
+  background: none; border: 0; padding: 2px 4px; border-radius: 4px; color: var(--ink); font-size: 0.75rem; cursor: pointer; font-weight: 400;
+}
+.nmr-rank-row:hover { filter: none; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.nmr-rank-row.on .nr-name { font-weight: 700; }
+.nmr-rank-row.best .nr-num { font-weight: 700; color: var(--ink); }
+.nr-track { height: 7px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.nr-fill { display: block; height: 100%; border-radius: 4px; background: var(--mc, var(--accent)); opacity: 0.85; }
+.nmr-rank.m-0 { --mc: var(--nmr-0); } .nmr-rank.m-1 { --mc: var(--nmr-1); } .nmr-rank.m-2 { --mc: var(--nmr-2); } .nmr-rank.m-3 { --mc: var(--nmr-3); }
+.nr-num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.nmr-plots { display: flex; flex-direction: column; gap: 22px; }
+.nmr-exp { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.nmr-exp-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.nmr-exp-head h3 { margin: 0; font-size: 0.95rem; font-weight: 600; }
+.nmr-legend { display: inline-flex; gap: 12px; flex-wrap: wrap; font-size: 0.875rem; align-items: center; }
+.nmr-leg { display: inline-flex; align-items: center; gap: 5px; }
+.nmr-leg span:last-child { color: var(--ink); }
+.nmr-hint { margin-left: auto; }
+.nmr-plot { position: relative; min-width: 0; }
+.nmr-svg { display: block; width: 100%; height: auto; overflow: visible; user-select: none; -webkit-user-select: none; }
+.nmr-stop-a { stop-color: var(--surface); } .nmr-stop-b { stop-color: var(--surface-2); }
+.nmr-stop-glow { stop-color: var(--accent); }
+.nmr-bg { stroke: var(--line); stroke-width: 1; }
+.nmr-grid line { vector-effect: non-scaling-stroke; }
+.nmr-grid .major { stroke: color-mix(in srgb, var(--line-strong) 55%, transparent); stroke-width: 0.8; }
+.nmr-grid .minor { stroke: color-mix(in srgb, var(--line) 80%, transparent); stroke-width: 0.6; }
+.nmr-axis-line, .nmr-tick-major, .nmr-tick-minor { stroke: var(--muted); stroke-width: 1; shape-rendering: crispEdges; }
+.nmr-tick-minor { stroke: var(--line-strong); }
+.nmr-ticklabel { fill: var(--muted); font-size: 13px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.nmr-axis-title { fill: var(--ink); font-size: 14.5px; font-weight: 500; }
+.nmr-sup { font-size: 10px; }
+.nmr-baseline { stroke: var(--line-strong); stroke-width: 1; shape-rendering: crispEdges; }
+.nmr-none { fill: var(--muted); font-size: 15px; }
+.nmr-trace .nmr-line { fill: none; stroke: currentColor; stroke-width: 1.15; stroke-linejoin: round; stroke-linecap: round; }
+.nmr-trace .nmr-area, .nmr-proj .nmr-area { fill: currentColor; fill-opacity: 0.06; stroke: none; }
+.nmr-trace.subj .nmr-area { fill-opacity: 0.13; }
+.nmr-trace:not(.subj) .nmr-line { stroke-width: 1; opacity: 0.9; }
+.nmr-proj .nmr-line { fill: none; stroke: currentColor; stroke-width: 1; stroke-linejoin: round; }
+.nmr-projbg { fill: color-mix(in srgb, var(--surface-2) 70%, transparent); stroke: var(--line); }
+.nmr-peaklabel { fill: var(--ink); font-size: 12px; font-family: var(--mono); opacity: 0.78; pointer-events: none; }
+.pk .pk-line { stroke: none; }
+.pk .pk-glow { fill: currentColor; opacity: 0.13; pointer-events: none; }
+.pk-ring { fill: none; stroke: currentColor; stroke-width: 1.4; filter: drop-shadow(0 0 3px currentColor); pointer-events: none; }
+.pk.sel .pk-line { stroke: currentColor; stroke-width: 2.4; opacity: 0.5; filter: drop-shadow(0 0 3px currentColor); }
+.nmr-hover { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.5; pointer-events: none; }
+.nmr-hover-ring { fill: none; stroke: var(--ink); stroke-width: 1.2; opacity: 0.6; pointer-events: none; }
+.nmr-overlay { fill: transparent; cursor: crosshair; touch-action: none; }
+.nmr-rubber { fill: var(--accent); fill-opacity: 0.1; stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none; }
+.nmr-diagonal { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 4; opacity: 0.55; }
+.nmr-contours .xp .lv { fill: currentColor; stroke: currentColor; stroke-width: 0.9; }
+.nmr-contours .xp.sel { filter: drop-shadow(0 0 4px currentColor); }
+.nmr-contours .xp.sel .lv { stroke-width: 1.8; }
+.nmr-contours .ring2 { stroke-width: 1.3; }
+
+.nmr-tip {
+  position: absolute; z-index: 4; pointer-events: none; padding: 7px 10px; font-size: 0.75rem; line-height: 1.4; max-width: 340px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--ink);
+}
+.nmr-tip[hidden] { display: none; }
+.tip-title { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; flex-wrap: wrap; }
+.tip-title strong { color: var(--ink); }
+.tip-title .muted { color: var(--muted); }
+.tip-row { display: grid; grid-template-columns: 62px 1fr; gap: 8px; }
+.tip-row .k { color: var(--muted); }
+.tip-row .v { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+.nmr-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; align-items: start; }
+.nmr-tablewrap { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.nmr-cap { margin: 0; display: flex; align-items: center; gap: 7px; font-size: 0.95rem; flex-wrap: wrap; }
+.nmr-cap strong { color: var(--ink); }
+.nmr-scroll { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.nmr-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.9rem; }
+.nmr-table th {
+  position: sticky; top: 0; z-index: 1; background: var(--surface-2); text-align: left; font-weight: 600; color: var(--muted);
+  padding: 5px 9px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; max-width: 16ch; overflow: hidden; text-overflow: ellipsis;
+}
+.nmr-table td { padding: 5px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.nmr-table th.num, .nmr-table td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.nmr-table tbody tr[data-n] { cursor: pointer; }
+.nmr-table tbody tr:hover td { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+.nmr-table tr.sel td { background: var(--accent-soft); box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
+.nmr-table tr.nodata td { color: var(--muted); }
+.nmr-table tr.fast td { color: var(--muted); opacity: 0.65; font-style: italic; }
+.nmr-table tr.same td { color: var(--muted); }
+.nmr-table tr.diff td:first-child { box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+.nmr-table td.st-shifted, .nmr-table td.st-onlyA, .nmr-table td.st-onlyB { color: var(--ink); font-weight: 600; }
+.nmr-table td.st-same { color: var(--muted); }
+@media (max-width: 700px) { .nmr-tables { grid-template-columns: 1fr; } .nmr-hint { display: none; } }
+.drawing svg .atom-num { fill: var(--muted); font-size: 9px; font-family: var(--mono); opacity: 0.85; user-select: none; }
+.nmr-solvent { padding: 2px 6px; }
+.nmr-banner-note { margin-right: 4px; }
+.nmr-marker { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; opacity: 0.8; pointer-events: none; }
+.nmr-markerlabel { fill: var(--muted); font-size: 9.5px; font-family: var(--mono); pointer-events: none; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+
+/* ---- experimental Bruker spectrum in the NMR panel (lib/brukerview.js) ---- */
+.nmr-bruker { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.nmr-bruker-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nmr-bruker-status { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 0; }
+.nmr-bruker-origin { font-size: 0.75rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); }
+.nmr-bruker-origin.topspin { color: var(--atom-n); }
+.nmr-bruker-origin.accumol { color: var(--atom-s); }
+.nmr-bruker-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.nmr-bruker-controls:empty { display: none; }
+.nmr-bruker-range { width: 9rem; accent-color: var(--accent); }
+.nmr-bruker-num { font-size: 0.8125rem; padding: 2px 4px; }
+.nmr-bruker-phase { gap: 6px; flex-wrap: wrap; }
+.nmr-bruker-wrap { position: relative; }
+.nmr-bruker-plot[hidden] { display: none; }
+.nmr-bruker-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.nmr-bruker-outside { flex-basis: 100%; color: var(--ink); background: color-mix(in srgb, var(--atom-s) 14%, var(--surface)); border-left: 3px solid var(--atom-s); padding: 4px 8px; border-radius: 4px; }
+.nmr-bruker-key .sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.nmr-bruker-key.pos .sw { background: var(--atom-n); } .nmr-bruker-key.neg .sw { background: var(--atom-s); }
+.nmr-bruker-trace { color: var(--atom-n); }
+.nmr-bruker-trace .nmr-line { stroke: currentColor; stroke-width: 1.1; }
+.nmr-bruker-ring { fill: none; stroke: currentColor; stroke-width: 1.5; pointer-events: none; }
+.nmr-bruker-pred { stroke: currentColor; stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.55; pointer-events: none; }
+.nmr-bruker .nmr-err { color: var(--atom-o); }

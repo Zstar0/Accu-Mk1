@@ -117,6 +117,101 @@
     }
   }
 
+  // ---- rings ----------------------------------------------------------------
+  // The n-gon with edge a->b, on the left of a->b (y up). Returns n points,
+  // the first two being a and b.
+  function ringPoints(n, a, b) {
+    const s = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let t = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const pts = [[a[0], a[1]]];
+    let x = a[0], y = a[1];
+    for (let k = 0; k < n - 1; k++) {
+      x += s * Math.cos(t); y += s * Math.sin(t);
+      pts.push([x, y]);
+      t += 2 * Math.PI / n;
+    }
+    return pts;
+  }
+  // Flat top for 6 (and any even n: a flat edge up), a vertex up for odd n.
+  // A vertex on top (benzene point up, as chemists draw it); 4- and 8-rings sit on an edge.
+  const defaultRingAngle = (n) => (n % 4 === 0 ? Math.PI / n : Math.PI / 2);
+  // The n-gon about `centre`, first vertex at `angle` from the centre, going
+  // counter-clockwise. len: the edge length (default one bond).
+  function ringAround(n, centre, angle, len = DEFAULT_BOND_LENGTH) {
+    const R = len / (2 * Math.sin(Math.PI / n));
+    const pts = [];
+    for (let k = 0; k < n; k++) {
+      const t = angle + 2 * Math.PI * k / n;
+      pts.push([centre[0] + R * Math.cos(t), centre[1] + R * Math.sin(t)]);
+    }
+    return pts;
+  }
+  // Alternating double bonds among the new ring bonds `fresh` (indices into
+  // g.bonds): the largest set of new bonds whose atoms have no double bond yet
+  // and room for one. Existing bonds are never changed, so no atom gets two.
+  function kekulize(g, fresh) {
+    const sum = new Map(), dbl = new Set();
+    for (const b of g.bonds) {
+      for (const i of [b.a, b.b]) { sum.set(i, (sum.get(i) || 0) + b.order); if (b.order > 1) dbl.add(i); }
+    }
+    const room = (i) => {
+      const el = g.atoms[i].el, c = g.atoms[i].charge || 0;
+      return !dbl.has(i) && c === 0 && ((el === "C" && sum.get(i) <= 3) || (el === "N" && sum.get(i) <= 2));
+    };
+    const cand = fresh.filter((bi) => room(g.bonds[bi].a) && room(g.bonds[bi].b));
+    let best = [];
+    const go = (k, used, chosen) => {
+      if (chosen.length > best.length) best = chosen.slice();
+      for (let j = k; j < cand.length; j++) {
+        const b = g.bonds[cand[j]];
+        if (used.has(b.a) || used.has(b.b)) continue;
+        used.add(b.a); used.add(b.b); chosen.push(cand[j]);
+        go(j + 1, used, chosen);
+        chosen.pop(); used.delete(b.a); used.delete(b.b);
+      }
+    };
+    go(0, new Set(), []);
+    for (const bi of best) g.bonds[bi].order = 2;
+  }
+
+  // Where the ring of an addRing edit goes: { pts, link } (vertex positions;
+  // link: the atom the ring hangs from by a new bond, or -1). g: { atoms, bonds }.
+  function ringVertices(g, e) {
+    const size = e.size;
+    if (!Number.isInteger(size) || size < 3 || size > 8) throw new EditError("A ring needs 3 to 8 atoms.");
+    let pts, link = -1;
+    const dirOk = e.dir !== undefined && Number.isFinite(e.dir);
+    if (e.atom !== undefined) {
+      needAtom(g, e.atom);
+      const c = g.atoms[e.atom], len = bondLength(g, e.atom);
+      const dir = dirOk ? e.dir : newAtomDirection(g, e.atom);
+      const v0 = [c.x + len * Math.cos(dir), c.y + len * Math.sin(dir)];
+      const R = len / (2 * Math.sin(Math.PI / size));
+      pts = ringAround(size, [v0[0] + R * Math.cos(dir), v0[1] + R * Math.sin(dir)], dir + Math.PI, len);
+      link = e.atom;
+    } else if (e.bond !== undefined) {
+      needBond(g, e.bond);
+      const b = g.bonds[e.bond], A = g.atoms[b.a], B = g.atoms[b.b];
+      const ex = B.x - A.x, ey = B.y - A.y;
+      let left;
+      if (dirOk) left = ex * Math.sin(e.dir) - ey * Math.cos(e.dir) > 0;
+      else {
+        let l = 0, r = 0;
+        g.atoms.forEach((q, i) => {
+          if (i === b.a || i === b.b) return;
+          if (ex * (q.y - A.y) - ey * (q.x - A.x) > 0) l++; else r++;
+        });
+        left = l <= r;
+      }
+      pts = left ? ringPoints(size, [A.x, A.y], [B.x, B.y]) : ringPoints(size, [B.x, B.y], [A.x, A.y]);
+    } else {
+      if (e.at === undefined) throw new EditError("Say where the ring goes.");
+      needPoint(e.at);
+      pts = ringAround(size, e.at, dirOk ? e.dir : defaultRingAngle(size));
+    }
+    return { pts, link };
+  }
+
   function applyEdit(molblock, e, engine) {
     const g = G.parseMolblock(molblock);
     const n = g.atoms.length;
@@ -187,6 +282,33 @@
         });
         break;
       }
+      case "addRing": {
+        const size = e.size;
+        const { pts, link } = ringVertices(g, e);
+        const hasBond = (p, q) => g.bonds.some((b) => (b.a === p && b.b === q) || (b.a === q && b.b === p));
+        const ids = pts.map((p) => {
+          const hit = g.atoms.findIndex((q) => Math.hypot(q.x - p[0], q.y - p[1]) < 0.3);
+          if (hit >= 0) return hit;
+          g.atoms.push({ el: "C", x: p[0], y: p[1], z: 0, charge: 0 });
+          return g.atoms.length - 1;
+        });
+        if (new Set(ids).size !== ids.length) throw new EditError("That ring would overlap itself.");
+        const fresh = [];
+        if (link >= 0) {
+          if (ids[0] === link) throw new EditError("That ring would overlap its own atom.");
+          clearWedges(g, link);
+          if (!hasBond(link, ids[0])) g.bonds.push({ a: link, b: ids[0], order: 1, stereo: 0 });
+        }
+        for (let k = 0; k < size; k++) {
+          const p = ids[k], q = ids[(k + 1) % size];
+          if (hasBond(p, q)) continue;
+          clearWedges(g, p); clearWedges(g, q);
+          g.bonds.push({ a: p, b: q, order: 1, stereo: 0 });
+          fresh.push(g.bonds.length - 1);
+        }
+        if (e.aromatic) kekulize(g, fresh);
+        break;
+      }
       case "setBondStereo": {
         needBond(g, e.bond);
         if (![0, 1, 6].includes(e.stereo)) throw new EditError("Bad bond stereo.");
@@ -244,6 +366,16 @@
     });
   }
 
+  // A new structure that is just one ring (the empty-page case of addRing).
+  function newRingMolblock(size, aromatic, at, angle) {
+    if (!Number.isInteger(size) || size < 3 || size > 8) throw new EditError("A ring needs 3 to 8 atoms.");
+    needPoint(at);
+    const atoms = ringAround(size, at, angle === undefined ? defaultRingAngle(size) : angle).map((p) => ({ el: "C", x: Math.round(p[0] * 1e4) / 1e4, y: Math.round(p[1] * 1e4) / 1e4, z: 0, charge: 0 }));
+    const g = { atoms, bonds: atoms.map((_, k) => ({ a: k, b: (k + 1) % size, order: 1, stereo: 0 })) };
+    if (aromatic) kekulize(g, g.bonds.map((_, k) => k));
+    return newStructureMolblock(atoms, g.bonds);
+  }
+
   const snapDir = (from, to, stepDeg) => {
     const step = stepDeg * Math.PI / 180;
     return Math.round(Math.atan2(to[1] - from[1], to[0] - from[0]) / step) * step;
@@ -271,7 +403,7 @@
     return pts;
   }
 
-  const api = { applyEdit, EditError, newStructureMolblock, chainPoints, snapAngle };
+  const api = { applyEdit, EditError, newStructureMolblock, chainPoints, snapAngle, ringPoints, ringAround, newRingMolblock, ringVertices };
   if (node) module.exports = api;
   else root.PeptideEdit = api;
 })(typeof window !== "undefined" ? window : globalThis);
