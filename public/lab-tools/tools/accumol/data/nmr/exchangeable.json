@@ -1,0 +1,43 @@
+{
+  "source": "Typical 1H shift ranges of exchangeable H (OH, NH) in CDCl3 and DMSO-d6, and residual solvent and water 1H peaks. Hand-entered from the two fetched sources below; nothing here is computed or invented. A group with no cited range for a solvent is absent from `ranges` and is shown as 'not predicted'.",
+  "retrieved": "2026-12-10",
+  "references": [
+    {
+      "id": "reich",
+      "citation": "H. J. Reich, Structure Determination Using NMR (Chem 605, U. Wisconsin), section 5-HMR-2 'Chemical shift', pp. 5-HMR-2.23 to 2.26: Hydroxyl OH, Phenols, Carboxylic Acids, Amine and Amide N-H, Aniline NH. Hosted at organicchemistrydata.org (Hans Reich Collection).",
+      "url": "https://organicchemistrydata.org/hansreich/resources/nmr/nmr_data/Notes-05-HMR-v26-part1.pdf",
+      "retrieved": "2026-12-10"
+    },
+    {
+      "id": "gottlieb",
+      "citation": "H. E. Gottlieb, V. Kotlyar, A. Nudelman, J. Org. Chem. 1997, 62, 7512-7515, Table 1 (solvent residual peak and H2O, 1H). doi:10.1021/jo971176v. Read in a PDF copy.",
+      "url": "https://www.utsouthwestern.edu/research/core-facilities/nmrcf/assets/common-lab-solvents-as-trace-impurities.pdf",
+      "retrieved": "2026-12-10"
+    }
+  ],
+  "groups": ["alcohol OH", "phenol OH", "carboxylic acid OH", "primary amine NH2", "aniline NH2", "ammonium NH", "amide NH", "other NH"],
+  "ranges": {
+    "CDCl3": {
+      "alcohol OH": { "lo": 1, "hi": 2, "note": "conc.-dependent", "ref": "reich", "quote": "In dilute solution of alcohols in non hydrogen-bonding solvents (CCl4, CDCl3, C6D6) the OH signal generally appears at 1-2; moves downfield at higher concentration" },
+      "phenol OH": { "lo": 5, "hi": 7, "note": "conc.-dependent", "ref": "reich", "quote": "OH signals of phenols ... appearing at 5-7 in CDCl3, and 9-11 in DMSO" },
+      "primary amine NH2": { "lo": 1, "hi": 2, "note": "conc.-dependent", "ref": "reich", "quote": "NH2 protons of primary alkyl amines typically appear as a somewhat broadened signal at 1-2 in CDCl3" },
+      "aniline NH2": { "lo": 3.5, "hi": 4.5, "note": "conc.-dependent", "ref": "reich", "quote": "NH protons of anilines are typically at 3.5-4.5 in CDCl3 solution" },
+      "ammonium NH": { "lo": 4, "hi": 7, "note": "conc.-dependent", "ref": "reich", "quote": "N-H signals of ammonium salts ... typically appearing at 4-7 in CDCl3 and 8-9 in DMSO" }
+    },
+    "DMSO-d6": {
+      "phenol OH": { "lo": 9, "hi": 11, "note": "conc.-dependent", "ref": "reich", "quote": "phenols ... 9-11 in DMSO" },
+      "aniline NH2": { "lo": 4.5, "hi": 6.5, "note": "conc.-dependent; derived: the CDCl3 range 3.5-4.5 plus the cited 'downfield by 1-2 ppm in DMSO'", "ref": "reich", "derived": true, "quote": "moving downfield by 1-2 ppm in DMSO solution" },
+      "ammonium NH": { "lo": 8, "hi": 9, "note": "conc.-dependent", "ref": "reich", "quote": "ammonium salts ... 8-9 in DMSO" }
+    }
+  },
+  "notPredicted": {
+    "CDCl3": ["carboxylic acid OH (only a single 13.04 value for an acetic acid dimer at 128 K is given, no range)", "amide NH (only 'around 7' is given, no range)", "other NH"],
+    "DMSO-d6": ["alcohol OH (no range given; the source only says OH of alcohols shows discrete signals coupled to CH in DMSO, so they would be d/t)", "primary amine NH2", "carboxylic acid OH", "amide NH (no range)", "other NH"]
+  },
+  "solvents": {
+    "H2O": { "markers": [] },
+    "D2O": { "markers": [{ "label": "HDO", "shift": 4.79, "ref": "gottlieb" }] },
+    "CDCl3": { "markers": [{ "label": "CHCl3", "shift": 7.26, "ref": "gottlieb" }, { "label": "H2O", "shift": 1.56, "ref": "gottlieb" }] },
+    "DMSO-d6": { "markers": [{ "label": "DMSO-d5", "shift": 2.5, "ref": "gottlieb" }, { "label": "H2O", "shift": 3.33, "ref": "gottlieb" }] }
+  }
+}

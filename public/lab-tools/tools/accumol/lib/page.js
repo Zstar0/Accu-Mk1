@@ -168,7 +168,14 @@
     const compOld = new Map();
     G.components(g).forEach((c, ci) => c.forEach((i) => compOld.set(i, ci)));
     const sub = { ...g, bonds: liveBonds };
-    const parts = G.components(sub).filter((c) => !dropA.has(c[0]));
+    // A plain carbon the erase leaves with no bonds goes too (as in ChemDraw):
+    // it is the end of the erased bond, not a methane the user drew.
+    const hadBond = new Set();
+    for (const b of g.bonds) { hadBond.add(b.a); hadBond.add(b.b); }
+    const orphanC = (c) => c.length === 1 && hadBond.has(c[0]) && g.atoms[c[0]].el === "C"
+      && !g.atoms[c[0]].charge && !g.atoms[c[0]].iso;
+    const parts = G.components(sub).filter((c) => !dropA.has(c[0]) && !orphanC(c));
+    if (!parts.length) return { keep: null, split: [] };
     const byOld = new Map();
     for (const part of parts) {
       const o = compOld.get(part[0]);

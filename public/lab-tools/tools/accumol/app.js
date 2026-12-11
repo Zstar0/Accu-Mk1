@@ -57,6 +57,7 @@
     selectShape: "marquee", // Select flyout: "marquee" | "lasso"
     arrowKind: "reaction",  // Arrow flyout: the last kind used
     atomKind: "N",          // Atom flyout: an element symbol, "+" or "-" (charge)
+    ringKind: "benzene",    // Ring flyout: "benzene" | "cyclohexane" | "cyclopentane" | ...
     bondKind: "single",     // Bond flyout: "single" | "double" | "triple" | "wedge" | "hash"
     textStyle: { size: 12, align: "left", color: "currentColor" }, // Text tool: the last caption style used
     attach: null,         // "Make salt with…" waiting for a target: { id, atom }
@@ -565,14 +566,26 @@
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     return { s: SINGLE_PX, flip: -1, tx: cx - SINGLE_PX * mx, ty: cy + SINGLE_PX * my, rms: 0 };
   }
+  // No bonds (a lone atom or ion): drawn at the same fixed scale as a one-bond
+  // structure and placed by atom 0's label centre, so a lone CH4 or Na+ is the
+  // size of any other label instead of filling the canvas.
+  function lonesFit(g, paths) {
+    if (g.bonds.length !== 0 || !g.atoms.length) return null;
+    const pts = paths.filter((q) => /\batom-0\b/.test(q.cls || "")).flatMap((q) => U.pathPoints(q.d));
+    if (!pts.length) return null;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const a = g.atoms[0];
+    return { s: SINGLE_PX, flip: -1, tx: cx - SINGLE_PX * a.x, ty: cy + SINGLE_PX * a.y, rms: 0 };
+  }
   function drawStructure(s, rgb) {
     const geo = geomOf(s.molblock);
     if (!geo.g.atoms.length) return null;
-    const one = geo.g.bonds.length === 1;
-    const svg = engineSvg({ molblock: s.molblock, fixedBond: one ? SINGLE_PX : 0 }, naturalSize(geo.g), rgb);
+    const fixed = geo.g.bonds.length <= 1;
+    const svg = engineSvg({ molblock: s.molblock, fixedBond: fixed ? SINGLE_PX : 0 }, naturalSize(geo.g), rgb);
     if (!svg) return null;
     const paths = [...svg.querySelectorAll("path[class]")].map((p) => ({ cls: p.getAttribute("class"), d: p.getAttribute("d") }));
-    const fit = U.fitDrawing(geo.g.atoms, paths) || singleBondFit(geo.g, paths);
+    const fit = U.fitDrawing(geo.g.atoms, paths) || singleBondFit(geo.g, paths) || lonesFit(geo.g, paths);
     if (!fit) console.warn("[peptide-draw] drawing geometry not found for a structure: placed by its centre");
     const g = svgNode("g");
     g.append(...svg.childNodes);
@@ -610,13 +623,15 @@
     const structs = svgNode("g", { class: "structures" });
     const anns = svgNode("g", { class: "annotations", style: "color: var(--ink)" });
     const overlay = svgNode("g", { class: "overlay" });
-    const activeG = svgNode("g"), selG = svgNode("g"), lassoG = svgNode("g");
-    overlay.append(activeG, selG, lassoG);
+    const cmpG = svgNode("g", { class: "cmp-boxes", "pointer-events": "none" });
+    const activeG = svgNode("g"), selG = svgNode("g"), lassoG = svgNode("g"), hoverG = svgNode("g", { class: "hover", "pointer-events": "none" });
+    const numG = svgNode("g", { class: "atom-numbers", "pointer-events": "none" });
+    overlay.append(cmpG, activeG, selG, numG, hoverG, lassoG);
     svg.append(structs, anns, overlay);
     host.replaceChildren(svg, rubber, selbar, ...(ed ? [ed.box, ed.bar] : []));
     // the selection bar and the caption editor follow pan and zoom
     new MutationObserver(() => { placeSelbar(); placeEditor(); }).observe(svg, { attributes: true, attributeFilter: ["viewBox"] });
-    return { svg, structs, anns, overlay, activeG, selG, lassoG, selKey: null, layers: new Map(), annKey: null, order: "", full: null, fit: PAGE_FIT,
+    return { svg, structs, anns, overlay, cmpG, cmpKey: "", activeG, selG, lassoG, hoverG, numG, numKey: "", selKey: null, layers: new Map(), annKey: null, order: "", full: null, fit: PAGE_FIT,
       pts: [], g: { atoms: [], bonds: [] }, bondLen: 1.5 * PX, size: null, focusKey: null, zoomKey: null };
   }
 
@@ -637,7 +652,7 @@
     }
     host.classList.toggle("editing", state.mode === "edit");
     host.classList.toggle("pantool", state.tool === "pan");
-    for (const t of ["erase", "text", "arrow", "bond", "chain", "atom"]) host.classList.toggle("tool-" + t, state.mode !== "edit" && state.tool === t);
+    for (const t of ["erase", "text", "arrow", "bond", "chain", "ring", "atom"]) host.classList.toggle("tool-" + t, state.mode !== "edit" && state.tool === t);
     host.classList.toggle("attaching", !!state.attach);
     $("zoombar").hidden = !drawn || state.dim === "3d";
     renderStrip();
@@ -701,6 +716,49 @@
     if (boxKey !== D.boxKey) {
       D.activeG.replaceChildren(...(outline ? [svgNode("rect", { class: "active-box", x: outline.x, y: outline.y, width: outline.w, height: outline.h })] : []));
       D.boxKey = boxKey;
+    }
+    // structures compared in the NMR panel: a box in each one's spectrum colour
+    const cmpList = nmr && nmr.compared ? nmr.compared().filter((c) => byId(c.id)) : [];
+    const cmpKey = cmpList.map((c) => c.id + ":" + c.cls + ":" + byId(c.id).molblock.length).join("|");
+    if (cmpKey !== D.cmpKey) {
+      D.cmpKey = cmpKey;
+      D.cmpG.replaceChildren(...cmpList.map((c) => {
+        const b = U.bbox(geomOf(byId(c.id).molblock).pts, 0.5 * 1.5 * PX);
+        return svgNode("rect", { class: "cmp-box " + c.cls, "data-id": c.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 6 });
+      }));
+    }
+
+    // atom numbers (1-based index, as in the labels of the predicted NMR) while the NMR panel is open
+    const numId = nmr ? nmr.numberedId() : null;
+    const numS = numId ? page.structures.find((s) => s.id === numId) : null;
+    const numKey = numS ? numS.id + "|" + numS.molblock : "";
+    if (numKey !== D.numKey) {
+      D.numKey = numKey;
+      if (!numS) D.numG.replaceChildren();
+      else {
+        const ng = geomOf(numS.molblock);
+        // each number sits in the widest gap between the atom's bonds (outside a ring,
+        // off a chain), clear of the atom's own label
+        const nbr = ng.g.atoms.map(() => []);
+        for (const b of ng.g.bonds) { nbr[b.a].push(b.b); nbr[b.b].push(b.a); }
+        const place = (i) => {
+          const [x0, y0] = ng.pts[i];
+          const angs = nbr[i].map((j) => Math.atan2(ng.pts[j][1] - y0, ng.pts[j][0] - x0)).sort((p, q) => p - q);
+          let dir = -Math.PI / 4; // no bonds: upper right
+          if (angs.length === 1) dir = angs[0] + Math.PI;
+          else if (angs.length > 1) {
+            let best = -1;
+            angs.forEach((t, k) => {
+              const next = k + 1 < angs.length ? angs[k + 1] : angs[0] + 2 * Math.PI, gap = next - t;
+              if (gap > best) { best = gap; dir = t + gap / 2; }
+            });
+          }
+          const a = ng.g.atoms[i], labelled = a.el !== "C" || a.charge || a.iso;
+          const r = labelled ? 17 : 11;
+          return { x: x0 + r * Math.cos(dir), y: y0 + r * Math.sin(dir) };
+        };
+        D.numG.replaceChildren(...ng.g.atoms.map((a, i) => (a.el === "H" ? null : Object.assign(svgNode("text", Object.assign({ class: "atom-num", "text-anchor": "middle", "dominant-baseline": "central" }, place(i))), { textContent: String(i + 1) }))).filter(Boolean));
+      }
     }
 
     if (changed || !D.full) {
@@ -836,7 +894,15 @@
     ev.preventDefault(); // the wheel zooms the drawing instead of scrolling the page
     zoomBy(U.wheelFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey), ev.clientX, ev.clientY);
   }
-  const panning = (ev) => ev.button === 1 || (ev.button === 0 && (spaceDown || state.tool === "pan"));
+  // Pan tool: pressing on an object grabs and moves that object (as the Select
+  // tool would); pressing on empty page pans the view. Middle button or Space
+  // always pans.
+  const panOverObject = (ev) => {
+    if (state.tool !== "pan" || ev.button !== 0 || spaceDown || state.mode === "edit") return false;
+    const p = svgPoint(ev.clientX, ev.clientY);
+    return !!(p && pageHit(p));
+  };
+  const panning = (ev) => ev.button === 1 || (ev.button === 0 && (spaceDown || (state.tool === "pan" && !panOverObject(ev))));
 
   // ---- 3D view (Task 13): conformer in worker3d.js, drawn by 3Dmol.js --------
   // The 3D molfile is cached per chemistry (chemKey: atoms, bonds, stereo;
@@ -980,6 +1046,10 @@
 
   function setSelection(sel) {
     state.selection = sel;
+    // one structure selected (box, lasso, click): it becomes the active one, so the
+    // info panel and the predicted NMR describe what is selected
+    const one = sel && sel.kind === "objects" ? sel.ids.filter(isStructure) : [];
+    if (one.length === 1) setActive(one[0], true);
     render();
   }
   const selIds = () => (state.selection && state.selection.kind === "objects" ? state.selection.ids : []);
@@ -987,6 +1057,14 @@
   const byIdIn = (pg, id) => pg.structures.find((s) => s.id === id);
 
   // ---- icon strip: tools, flyouts ---------------------------------------------
+  // Closed n-gon path in the 24x24 icon box; first vertex at `deg` (screen angle).
+  function polyPath(n, deg) {
+    const r = n === 3 ? 9 : 8.5;
+    return "M" + Array.from({ length: n }, (_, k) => {
+      const t = (deg + 360 * k / n) * Math.PI / 180;
+      return (12 + r * Math.cos(t)).toFixed(2) + " " + (12 + r * Math.sin(t) + (n === 3 ? 1.5 : 0)).toFixed(2);
+    }).join("L") + "Z";
+  }
   const ICON = {
     select: "M6 3l0 15 4-3.8 3 6.3 2.8-1.4-3-6.1 5.2-.3z",
     erase: ["M20 20H9L4.5 15.5a2 2 0 0 1 0-2.8L13.2 4a2 2 0 0 1 2.8 0l4 4a2 2 0 0 1 0 2.8L12 19", "M7.5 11.5l5 5"],
@@ -1012,6 +1090,12 @@
     wedge: ["M5 19L16 4.5 19.5 8z"],
     hash: ["M6 16l2 2", "M8.5 12.5l3 3", "M10.9 8.9l4.2 4.2", "M13.2 5.2l5.6 5.6"],
     chain: ["M3 16l4.5-8 4.5 8 4.5-8 3.5 6"],
+    benzene: [polyPath(6, 0), "M7.5 12a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0"],
+    cyclohexane: [polyPath(6, 0)],
+    cyclopentane: [polyPath(5, -90)],
+    cyclopropane: [polyPath(3, -90)],
+    cyclobutane: [polyPath(4, -45)],
+    cycloheptane: [polyPath(7, -90)],
     atom: [], // drawn as the current symbol (see icon)
     trash: ["M4 7h16", "M9 7V4h6v3", "M6 7l1 13h10l1-13"],
   };
@@ -1035,13 +1119,18 @@
     ["single", "Single bond"], ["double", "Double bond"], ["triple", "Triple bond"],
     ["wedge", "Wedge (up)"], ["hash", "Hash (down)"],
   ];
+  const RING_KINDS = [
+    ["benzene", "Benzene"], ["cyclohexane", "Cyclohexane"], ["cyclopentane", "Cyclopentane"],
+    ["cyclopropane", "Cyclopropane"], ["cyclobutane", "Cyclobutane"], ["cycloheptane", "Cycloheptane"],
+  ];
+  const RING_SPEC = { benzene: [6, true], cyclohexane: [6, false], cyclopentane: [5, false], cyclopropane: [3, false], cyclobutane: [4, false], cycloheptane: [7, false] };
   const ATOM_KINDS = [
     ...["C", "H", "N", "O", "S", "P", "F", "Cl", "Br", "I"].map((e) => [e, e]),
     ["+", "Charge +1"], ["-", "Charge \u22121"],
   ];
   const SELECT_SHAPES = [["marquee", "Marquee (rectangle)"], ["lasso", "Lasso (freehand)"]];
 
-  let flyout = null, flyoutFor = null, stripArrow = null, stripBond = null, stripAtom = null;
+  let flyout = null, flyoutFor = null, stripArrow = null, stripBond = null, stripAtom = null, stripRing = null;
   // refocus: give focus back to the button that opened it
   function closeFlyout(refocus) {
     if (!flyout) return;
@@ -1052,13 +1141,13 @@
   }
   function openFlyout(which, anchor) {
     closeFlyout();
-    const items = which === "select" ? SELECT_SHAPES : which === "bond" ? BOND_KINDS : which === "atom" ? ATOM_KINDS : ARROW_KINDS;
-    const cur = which === "select" ? state.selectShape : which === "bond" ? state.bondKind : which === "atom" ? state.atomKind : state.arrowKind;
-    flyout = h("div", { class: "flyout", role: "menu", "aria-label": which === "select" ? "Select shape" : which === "bond" ? "Bond type" : which === "atom" ? "Atom" : "Arrow kind" },
+    const items = which === "select" ? SELECT_SHAPES : which === "bond" ? BOND_KINDS : which === "ring" ? RING_KINDS : which === "atom" ? ATOM_KINDS : ARROW_KINDS;
+    const cur = which === "select" ? state.selectShape : which === "bond" ? state.bondKind : which === "ring" ? state.ringKind : which === "atom" ? state.atomKind : state.arrowKind;
+    flyout = h("div", { class: "flyout", role: "menu", "aria-label": which === "select" ? "Select shape" : which === "bond" ? "Bond type" : which === "ring" ? "Ring" : which === "atom" ? "Atom" : "Arrow kind" },
       items.map(([val, label]) => {
         const b = h("button", { type: "button", role: "menuitemradio", "aria-checked": String(val === cur) }, icon(which === "atom" ? "atom:" + val : val), label);
         b.addEventListener("click", () => {
-          if (which === "select") state.selectShape = val; else if (which === "bond") state.bondKind = val; else if (which === "atom") state.atomKind = val; else state.arrowKind = val;
+          if (which === "select") state.selectShape = val; else if (which === "bond") state.bondKind = val; else if (which === "ring") state.ringKind = val; else if (which === "atom") state.atomKind = val; else state.arrowKind = val;
           setTool(which);
         });
         return b;
@@ -1080,6 +1169,7 @@
     if (drag) cancelDrag(); // a live drag belongs to the old tool
     state.tool = t;
     state.attach = null;
+    clearHover();
     closeFlyout(true);
     render();
   }
@@ -1087,9 +1177,10 @@
   function initStrip() {
     for (const b of $("toolstrip").querySelectorAll(".tool")) {
       const t = b.dataset.tool;
-      b.prepend(icon(t === "arrow" ? state.arrowKind : t === "bond" ? state.bondKind : t === "atom" ? "atom:" + state.atomKind : t));
+      b.prepend(icon(t === "arrow" ? state.arrowKind : t === "bond" ? state.bondKind : t === "ring" ? state.ringKind : t === "atom" ? "atom:" + state.atomKind : t));
       if (t === "arrow") stripArrow = state.arrowKind;
       if (t === "bond") stripBond = state.bondKind;
+      if (t === "ring") stripRing = state.ringKind;
       if (t === "atom") stripAtom = state.atomKind;
       let hold = null, held = false;
       if (b.dataset.flyout) {
@@ -1119,6 +1210,10 @@
     if (stripBond !== state.bondKind) {
       $("toolstrip").querySelector('[data-tool="bond"] .ico').replaceWith(icon(state.bondKind));
       stripBond = state.bondKind;
+    }
+    if (stripRing !== state.ringKind) {
+      $("toolstrip").querySelector('[data-tool="ring"] .ico').replaceWith(icon(state.ringKind));
+      stripRing = state.ringKind;
     }
     if (stripAtom !== state.atomKind) {
       $("toolstrip").querySelector('[data-tool="atom"] .ico').replaceWith(icon("atom:" + state.atomKind));
@@ -1153,12 +1248,12 @@
   // What is under page point p (click or drag time; memoised geometry, no molblock parse for one already seen): the same rule as PG.hitPage,
   // with the memoised geometry, so a click parses nothing it has seen.
   function pageHit(p) {
-    const page = state.page, bondLen = 1.5 * PX;
+    const page = state.page, bondLen = 1.5 * PX, wide = HOVER_TOOLS.has(state.tool) && state.mode !== "edit";
     for (let k = page.annotations.length - 1; k >= 0; k--) {
       if (A.hitAnnotation(page.annotations[k], p, 0.25 * bondLen, PX)) return { kind: "annotation", id: page.annotations[k].id };
     }
     for (let k = page.structures.length - 1; k >= 0; k--) {
-      const s = page.structures[k], geo = geomOf(s.molblock), hit = U.hitTest(p, geo.pts, geo.g.bonds, bondLen);
+      const s = page.structures[k], geo = geomOf(s.molblock), hit = U.hitTest(p, geo.pts, geo.g.bonds, bondLen, wide);
       if (hit) return { kind: hit.kind, id: s.id, index: hit.index };
     }
     return null;
@@ -1187,10 +1282,11 @@
   // click starts the first structure at the page origin.
   function emptyPageClick(ev) {
     if (drawn || ev.button !== 0 || !state.engine || !state.ready || !pageEmpty(state.page) || state.mode === "edit") return false;
-    if (state.tool !== "bond" && state.tool !== "chain" && state.tool !== "atom") return false;
+    if (state.tool !== "bond" && state.tool !== "chain" && state.tool !== "ring" && state.tool !== "atom") return false;
     if (!$("drawing").contains(ev.target)) return false;
     const [order, stereo] = state.tool === "chain" ? [1, 0] : BOND_ORDER[state.bondKind];
-    const molblock = state.tool === "atom" ? loneAtomMolblock([0, 0])
+    const [rsize, rarom] = RING_SPEC[state.ringKind];
+    const molblock = state.tool === "atom" ? loneAtomMolblock([0, 0]) : state.tool === "ring" ? PE.newRingMolblock(rsize, rarom, [0, 0])
       : PE.newStructureMolblock([{ el: "C", x: 0, y: 0 }, { el: "C", x: r4(1.5 * Math.cos(Math.PI / 6)), y: r4(1.5 * Math.sin(Math.PI / 6)) }], [{ a: 0, b: 1, order, stereo }]);
     commitPage((p) => { p.active = PG.addStructure(p, { molblock, chipLabels: {}, source: null, name: null }).id; state.selection = null; state.error = null; });
     syncInput();
@@ -1199,6 +1295,7 @@
   }
 
   function onPointerDown(ev) {
+    clearHover();
     if (emptyPageClick(ev)) return;
     if (!drawn || !drawn.fit) return;
     if (ed && (ed.box.contains(ev.target) || ed.bar.contains(ev.target))) return; // the caption editor's own clicks
@@ -1219,13 +1316,14 @@
     if (state.mode === "edit") {
       const hit = hitAt(ev.clientX, ev.clientY);
       drag = { x: ev.clientX, y: ev.clientY, moved: false, hit, shift: ev.shiftKey };
-    } else if (state.tool === "select") {
+    } else if (state.tool === "select" || state.tool === "pan") {
       selectDown(ev);
       if (!drag) return;
     } else if (state.tool === "erase") eraseDown(ev);
     else if (state.tool === "arrow") arrowDown(ev);
     else if (state.tool === "text") textDown(ev);
     else if (state.tool === "bond" || state.tool === "chain") bondDown(ev);
+    else if (state.tool === "ring") ringDown(ev);
     else if (state.tool === "atom") atomDown(ev);
     else return;
     if (!drag) return;
@@ -1257,7 +1355,7 @@
   }
 
   function onPointerMove(ev) {
-    if (!drag) return;
+    if (!drag) { hoverMove(ev); return; }
     if (drag.pan) {
       const dx = (ev.clientX - drag.x) / drag.scale, dy = (ev.clientY - drag.y) / drag.scale;
       drawn.svg.setAttribute("viewBox", U.formatViewBox(U.panBox(drag.vb, dx, dy)));
@@ -1266,6 +1364,7 @@
     if (drag.erase) { eraseMove(ev); return; }
     if (drag.arrow) { arrowMove(ev); return; }
     if (drag.bondTool) { bondMove(ev); return; }
+    if (drag.ringTool) { ringMove(ev); return; }
     if (drag.handleDrag) { handleMove(ev); return; }
     if (drag.textClick) { if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) > 4) drag.moved = true; return; }
     if (drag.rotate) {
@@ -1331,6 +1430,7 @@
     if (d.erase) { eraseUp(d); return; }
     if (d.arrow) { arrowUp(d); return; }
     if (d.bondTool) { bondUp(d, ev); return; }
+    if (d.ringTool) { ringUp(d, ev); return; }
     if (d.atomTool) { atomUp(d, ev); return; }
     if (d.handleDrag) { handleUp(d); return; }
     if (d.textClick) { if (!d.moved) openTextAt(d.p0); return; }
@@ -1374,6 +1474,7 @@
     if (d.shape && d.moved) { finishShape(d, ev); return; }
     if (d.hit) {
       if (!d.wasSelected) { renderSelection(); return; } // pressing it already selected it
+      if (!d.shift && isStructure(d.hit.id)) setActive(d.hit.id, true); // clicking one of several selected
       if (d.shift) selectObjects(ids.filter((i) => i !== d.hit.id));
       else if (d.hit.kind === "atom" && ids.length === 1 && isStructure(d.hit.id)) {
         // a second click on the same atom selects that atom (selection masses)
@@ -1478,15 +1579,31 @@
   }
   // Add copies of `payload` (offset by n steps); they become the selection.
   function pastePage(payload, n) {
-    if (!PG.pastePayload(PG.createPage(), payload).length) return false; // not ours
-    const off = 1.5 * n;
+    const probe = PG.createPage(), probeIds = PG.pastePayload(probe, payload, [0, 0]);
+    if (!probeIds.length) return false; // not ours
+    // the n-th copy goes beside the original, clear of it (its width plus two
+    // bond lengths to the right each time), so the copy and the original never
+    // overlap and a press can only grab the copy
+    const bb = PG.objectsBBox(probe, probeIds), off = n * (bb.w + 3);
     commitPage((p) => {
-      const ids = PG.pastePayload(p, payload, [off, -off]);
+      const ids = PG.pastePayload(p, payload, [off, 0]);
       const first = ids.find((id) => p.structures.some((s) => s.id === id));
       if (first) p.active = first;
       state.selection = { kind: "objects", ids };
     });
     syncInput();
+    // the copy is selected so it can be dragged away: only the Select tool drags
+    // objects (Pan would move the whole view, copy and original together)
+    if (state.tool !== "select") setTool("select");
+    // bring the copy into view, keeping what was on screen
+    const vb = viewBoxNow(), pts = state.selection ? state.selection.ids.filter(isStructure).flatMap((id) => geomOf(byId(id).molblock).pts) : [];
+    if (vb && pts.length && state.dim === "2d") {
+      const b = U.bbox(pts, 1.5 * PX);
+      if (b.x < vb.x || b.y < vb.y || b.x + b.w > vb.x + vb.w || b.y + b.h > vb.y + vb.h) {
+        const x0 = Math.min(vb.x, b.x), y0 = Math.min(vb.y, b.y);
+        setViewBox(drawn.svg, { x: x0, y: y0, w: Math.max(vb.x + vb.w, b.x + b.w) - x0, h: Math.max(vb.y + vb.h, b.y + b.h) - y0 }, true);
+      }
+    }
     return true;
   }
   let clip = null, pasteN = 0; // the in-page clipboard (writeText may be refused)
@@ -1495,6 +1612,8 @@
     if (!ids.length) return false;
     clip = PG.copyPayload(state.page, ids);
     pasteN = 0;
+    const pinId = ids.find(isStructure);
+    if (pinId && nmr) nmr.pin(pinId); // copying a structure pins it as the NMR subject
     try {
       const pr = navigator.clipboard && navigator.clipboard.writeText(clip);
       if (pr && pr.catch) pr.catch(() => {});
@@ -1675,6 +1794,7 @@
   // drag from an atom = snapped bond (onto another atom of the same structure:
   // a ring-closing bond); click a bond = change it. Chain: drag a zig-zag.
   // Edits go to the structure that was pressed (made active first).
+  let lastBondClick = null; // for double-click on a bond with the Bond tool
   const BOND_ORDER = { single: [1, 0], double: [2, 0], triple: [3, 0], wedge: [1, 1], hash: [1, 6] };
   function bondDown(ev) {
     const p = svgPoint(ev.clientX, ev.clientY);
@@ -1731,7 +1851,15 @@
     const [order, stereo] = BOND_ORDER[state.bondKind];
     if (d.hit && d.hit.kind === "bond") {
       if (d.moved) return;
-      editOnStructure(d.hit.id, stereo ? { op: "setBondStereo", bond: d.hit.index, stereo, from: stereoStart(d) } : { op: "setBondOrder", bond: d.hit.index, order });
+      if (stereo) { editOnStructure(d.hit.id, { op: "setBondStereo", bond: d.hit.index, stereo, from: stereoStart(d) }); return; }
+      // Single tool on a single bond: make it double. A second click on the same
+      // bond within 500 ms (a double-click) toggles from the order before the
+      // first click: single -> double, anything else -> single.
+      const was = d.geo.g.bonds[d.hit.index].order, now = performance.now(), prev = lastBondClick;
+      let to = order === 1 && was === 1 ? 2 : order;
+      if (prev && prev.id === d.hit.id && prev.index === d.hit.index && now - prev.t < 500) { to = prev.was === 1 ? 2 : 1; lastBondClick = null; }
+      else lastBondClick = { id: d.hit.id, index: d.hit.index, t: now, was };
+      editOnStructure(d.hit.id, { op: "setBondOrder", bond: d.hit.index, order: to });
       return;
     }
     let t = d.target;
@@ -1770,6 +1898,96 @@
     if (state.busy) { pendingDraw = { gen: pageGen, id, e }; return; }
     if (id !== state.page.active) setActive(id);
     request({ kind: "edit", molblock: s.molblock, edit: e }, { target: id, keepSelection: true, keepView: true, chipLabels: s.chipLabels || {}, source: null });
+  }
+
+  // ---- Hover targeting and the Ring tool -----------------------------------------
+  // With a drawing tool the thing a click would act on is lit as the cursor moves
+  // (the same memoised hit test as a click, with the larger radii).
+  const HOVER_TOOLS = new Set(["bond", "chain", "ring", "atom", "erase"]);
+  let hoverKey = "";
+  function clearHover() {
+    hoverKey = "";
+    if (drawn && drawn.hoverG && drawn.hoverG.firstChild) drawn.hoverG.replaceChildren();
+  }
+  function ringSpec(hit, p, dirU) {
+    const [size, aromatic] = RING_SPEC[state.ringKind];
+    const e = { op: "addRing", size, aromatic };
+    if (hit && hit.kind === "atom") e.atom = hit.index; else if (hit && hit.kind === "bond") e.bond = hit.index; else e.at = toUnits(p);
+    if (dirU !== undefined) e.dir = dirU;
+    return e;
+  }
+  const ringGraph = (hit) => (hit ? geomOf(byId(hit.id).molblock).g : { atoms: [], bonds: [] });
+  function ringOutline(pts) {
+    return svgNode("polygon", { class: "ringpreview", points: pts.map((u) => toPx(u).map((v) => v.toFixed(1)).join(",")).join(" ") });
+  }
+  function hoverMove(ev) {
+    if (!drawn || !drawn.fit || state.mode === "edit" || state.attach || !HOVER_TOOLS.has(state.tool) || !state.ready || ev.buttons) { clearHover(); return; }
+    const p = svgPoint(ev.clientX, ev.clientY);
+    if (!p) { clearHover(); return; }
+    let hit = pageHit(p);
+    if (hit && hit.kind === "annotation") hit = null;
+    if (hit && (state.tool === "chain" || state.tool === "atom") && hit.kind === "bond") hit = null;
+    const ring = state.tool === "ring";
+    const key = ring ? "r" + toUnits(p).join(",") : hit ? hit.kind + hit.id + ":" + hit.index : "";
+    if (key === hoverKey) return;
+    hoverKey = key;
+    const parts = [];
+    if (ring) {
+      try { parts.push(ringOutline(PE.ringVertices(ringGraph(hit), ringSpec(hit, p)).pts)); } catch (e) { /* nothing to show */ }
+    }
+    if (hit) {
+      const geo = geomOf(byId(hit.id).molblock);
+      if (hit.kind === "atom") {
+        const q = geo.pts[hit.index];
+        parts.push(svgNode("circle", { class: "hovermark", cx: q[0], cy: q[1], r: 0.3 * 1.5 * PX }));
+      } else {
+        const b = geo.g.bonds[hit.index], P = geo.pts[b.a], Q = geo.pts[b.b];
+        parts.push(svgNode("line", { class: "hovermark bondmark", x1: P[0], y1: P[1], x2: Q[0], y2: Q[1] }));
+      }
+    }
+    drawn.hoverG.replaceChildren(...parts);
+  }
+  // Ring tool: click empty page = a ring; an atom = hang a ring from it; a bond =
+  // fuse onto it. Dragging sets the direction (snapped to 30 degrees).
+  function ringDown(ev) {
+    const p = svgPoint(ev.clientX, ev.clientY);
+    if (!p) return;
+    const hit = pageHit(p);
+    if (hit && hit.kind === "annotation") return;
+    const geo = hit ? geomOf(byId(hit.id).molblock) : null;
+    let startPx = p;
+    if (hit && hit.kind === "atom") startPx = geo.pts[hit.index];
+    else if (hit) { const b = geo.g.bonds[hit.index], P = geo.pts[b.a], Q = geo.pts[b.b]; startPx = [(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2]; }
+    drag = { ringTool: true, p0: p, hit, startPx, x: ev.clientX, y: ev.clientY, moved: false };
+  }
+  function ringDir(d, q) {
+    const s = toUnits(d.startPx), u = toUnits(q), step = Math.PI / 6;
+    return Math.round(Math.atan2(u[1] - s[1], u[0] - s[0]) / step) * step;
+  }
+  function ringMove(ev) {
+    if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) > 4) drag.moved = true;
+    if (!drag.moved) return;
+    const q = svgPoint(ev.clientX, ev.clientY);
+    if (!q) return;
+    const g = svgNode("g", { class: "bondpreview" });
+    try { g.append(ringOutline(PE.ringVertices(ringGraph(drag.hit), ringSpec(drag.hit, drag.p0, ringDir(drag, q))).pts)); } catch (e) { /* nothing to show */ }
+    drawn.lassoG.replaceChildren(g);
+  }
+  function ringUp(d, ev) {
+    drawn.lassoG.replaceChildren();
+    let dir;
+    if (d.moved) { const q = svgPoint(ev.clientX, ev.clientY); if (q) dir = ringDir(d, q); }
+    const e = ringSpec(d.hit, d.p0, dir);
+    if (d.hit) { editOnStructure(d.hit.id, e); return; }
+    if (state.busy) return;
+    const molblock = PE.newRingMolblock(e.size, e.aromatic, e.at, e.dir);
+    commitPage((p) => {
+      const s = PG.addStructure(p, { molblock, chipLabels: {}, source: null, name: null });
+      p.active = s.id;
+      state.selection = null;
+      state.error = null;
+    });
+    syncInput();
   }
 
   // ---- Atom tool -----------------------------------------------------------------
@@ -2180,6 +2398,14 @@
         commitPage((pg) => { PG.separatePiece(pg, s.id, atom); state.selection = null; });
       }, { class: "secondary small menuitem", title: "Make this piece its own structure" }));
     }
+    if (nmr) {
+      items.push(btn("Predict NMR", () => {
+        closePopover();
+        nmr.pin(s.id);
+        nmr.open();
+        render();
+      }, { class: "secondary small menuitem", title: "Pin this structure as the subject of the NMR panel and show it" }));
+    }
     if (state.page.structures.length > 1) {
       items.push(btn("Make salt with…", () => {
         closePopover();
@@ -2452,6 +2678,26 @@
     return h("section", { class: "block pageblock" },
       h("h4", null, "Page ", h("span", { class: "muted small", text: "· formula · MW avg" })), ...rows);
   }
+
+  // ---- NMR panel (lib/nmrpanel.js; prediction runs in workernmr.js) -----------------
+  const structLabel = (s, i) => {
+    const v = structureView(s);
+    return s.name || (v && v.one && v.one.text) || (v && v.free && v.free.hill) || `Structure ${i + 1}`;
+  };
+  const nmr = window.PeptideNmrPanel ? window.PeptideNmrPanel.create({
+    root: $("nmr"),
+    structures: () => state.page.structures.map((s, i) => {
+      const v = structureView(s);
+      return { id: s.id, name: structLabel(s, i), key: viewKey(s), view: v ? Object.assign({}, v, { molblock: s.molblock }) : null };
+    }),
+    activeId: () => state.page.active,
+    select(id, atoms) {
+      if (id !== state.page.active) setActive(id, true);
+      setSelection(atoms && atoms.length ? { kind: "atoms", atoms: atoms.slice() } : null);
+    },
+    onHide: () => { nmr.close(); render(); },
+    onNumbers: () => render(),
+  }) : null;
 
   function renderSide() {
     const side = $("side");
@@ -2893,7 +3139,12 @@
   }
   async function openFileBusy(file, add) {
     const kind = U.fileKind(file.name);
-    if (!kind) { fileError(`"${file.name}" is not a project (.peptide.json), molfile (.mol), SD file (.sdf) or ChemDraw file (.cdx, .cdxml).`); return; }
+    if (kind === "bruker") { // NMR data, not a structure: the NMR panel opens it
+      if (!nmr) { fileError("The NMR panel is not available."); return; }
+      nmr.openBruker([file]); render();
+      return;
+    }
+    if (!kind) { fileError(`"${file.name}" is not a project (.peptide.json), molfile (.mol), SD file (.sdf), ChemDraw file (.cdx, .cdxml) or zipped Bruker NMR experiment (.zip).`); return; }
     if (file.size > MAX_FILE) { fileError(`"${file.name}" is larger than 20 MB.`); return; }
     let text, bytes;
     try {
@@ -2990,6 +3241,7 @@
     try { fn(); } catch (e) { console.error(`[peptide-draw] render ${name} failed`, e); }
   }
   function render() {
+    clearHover();
     region("3d request", want3d);
     region("controls", () => {
       const busy = state.busy || (state.ready ? null : state.loading);
@@ -3022,6 +3274,8 @@
       $("save").disabled = pageEmpty(state.page);
       $("open").disabled = !state.ready;
       $("addpage").disabled = !state.ready;
+      $("nmrbtn").setAttribute("aria-pressed", String(!!nmr && nmr.isOpen()));
+      $("nmrbtn").disabled = !nmr || !state.page.structures.length;
     });
     region("error", renderError);
     region("chips", renderChips);
@@ -3029,6 +3283,7 @@
     region("canvas3d", render3d);
     region("side", renderSide);
     region("cross", renderCross);
+    region("nmr", () => { if (nmr) nmr.refresh(); });
   }
 
   // ---- wiring ------------------------------------------------------------------
@@ -3049,8 +3304,11 @@
     $("build").addEventListener("click", () => { state.name = null; build(ta.value); });
     $("newstruct").addEventListener("click", () => { state.name = null; build(ta.value, null, "new"); });
     $("library").addEventListener("change", (e) => {
-      const entry = state.library[+e.target.value];
+      const v = e.target.value;
       e.target.value = "";
+      const ex = EXAMPLE_FILES.find((x) => "file:" + x.path === v);
+      if (ex) { openExample(ex.path); return; }
+      const entry = state.library[+v];
       if (!entry) return;
       ta.value = entry.text;
       grow(ta);
@@ -3089,6 +3347,18 @@
     host.addEventListener("pointermove", onPointerMove);
     host.addEventListener("pointerup", onPointerUp);
     host.addEventListener("pointercancel", cancelDrag);
+    host.addEventListener("pointerleave", clearHover);
+    // Double-click a bond (Select or Pan tool): single -> double; double or
+    // triple -> single. The drawing tools act on each click, so they skip it.
+    host.addEventListener("dblclick", (ev) => {
+      if (!drawn || state.mode === "edit" || state.attach || !["select", "pan"].includes(state.tool)) return;
+      const p = svgPoint(ev.clientX, ev.clientY), hit = p && pageHit(p);
+      if (!hit || hit.kind !== "bond") return;
+      const b = geomOf(byId(hit.id).molblock).g.bonds[hit.index];
+      if (!b) return;
+      ev.preventDefault();
+      editOnStructure(hit.id, { op: "setBondOrder", bond: hit.index, order: b.order === 1 ? 2 : 1 });
+    });
     host.addEventListener("contextmenu", (e) => {
       if (!drawn || drag || state.mode === "edit" || state.attach) return;
       const p = svgPoint(e.clientX, e.clientY), hit = p && pageHit(p);
@@ -3102,6 +3372,7 @@
     host.addEventListener("pointerenter", () => { overCanvas = true; });
     host.addEventListener("pointerleave", () => { overCanvas = false; });
     host.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); }); // no middle-click autoscroll/paste
+    $("nmrbtn").addEventListener("click", () => { if (nmr) { nmr.toggle(); render(); } });
     $("zoomin").addEventListener("click", () => zoomBy(1.25));
     $("zoomout").addEventListener("click", () => zoomBy(1 / 1.25));
     $("zoomfit").addEventListener("click", zoomFit);
@@ -3110,6 +3381,7 @@
     document.addEventListener("pointerdown", (e) => { if (pop && !pop.contains(e.target)) closePopover(); }, true);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        clearHover();
         if (drag) { cancelDrag(); return; }
         if (state.attach) { state.attach = null; render(); return; }
         if (flyout) { closeFlyout(true); return; }
@@ -3125,7 +3397,7 @@
       if ((e.key === "Delete" || e.key === "Backspace") && !typing(e.target) && onCanvasFocus(e.target) && state.dim === "2d" && selIds().length) { e.preventDefault(); deleteSelection(); return; }
       // Zoom keys and Space-to-pan, while the 2D drawing is shown.
       if (!typing(e.target) && !$("drawing").hidden && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const tool = { v: "select", b: "bond", c: "chain", l: "atom", e: "erase", t: "text", a: "arrow", h: "pan" }[e.key.toLowerCase()];
+        const tool = { v: "select", b: "bond", c: "chain", r: "ring", l: "atom", e: "erase", t: "text", a: "arrow", h: "pan" }[e.key.toLowerCase()];
         if (tool && onCanvasFocus(e.target)) { e.preventDefault(); setTool(tool); return; }
       }
       if (!typing(e.target) && drawn && !$("drawing").hidden && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -3190,7 +3462,8 @@
       state.library = library;
       state.residues = residues;
       $("library").replaceChildren(h("option", { value: "", text: "Library…" }),
-        ...library.map((e, i) => h("option", { value: String(i), text: e.name })));
+        ...library.map((e, i) => h("option", { value: String(i), text: e.name })),
+        h("optgroup", { label: "ChemDraw files" }, ...EXAMPLE_FILES.map((x) => h("option", { value: "file:" + x.path, text: x.name }))));
       state.engine = engine;
       state.ready = true;
       state.loading = null;
@@ -3204,26 +3477,21 @@
       return;
     }
     render();
-    // Start on the eloralintide / delta-0 scheme (a ChemDraw page); if it
-    // cannot be loaded, fall back to compound 3 from the library.
+    // Start on a blank page; examples are in the Library menu.
+  }
+  // ChemDraw pages offered at the end of the Library menu
+  const EXAMPLE_FILES = [{ name: "Eloralintide and Δ0 products (ChemDraw page)", path: "examples/eloralintide-delta0.cdx" }];
+  async function openExample(path) {
     try {
-      const res = await fetch(START_FILE);
+      const res = await fetch(path);
       if (!res.ok) throw new Error("HTTP " + res.status);
       const buf = await res.arrayBuffer();
-      await openFile(new File([buf], START_FILE.split("/").pop()), false);
-      state.dirty = false;
-      if (state.page.structures.length) return;
+      await openFile(new File([buf], path.split("/").pop()));
     } catch (e) {
-      console.warn("[peptide-draw] start file", e);
-    }
-    if (state.library.length) {
-      const first = state.library[0];
-      ta.value = first.text;
-      grow(ta);
-      build(first.text, { kind: "library", text: first.text, name: first.name, ref: first.source }, null, true);
+      state.error = "Could not open " + path.split("/").pop() + ": " + (e && e.message ? e.message : String(e));
+      render();
     }
   }
-  const START_FILE = "examples/eloralintide-delta0.cdx";
 
   root.PeptideAppRender = render;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

@@ -27,6 +27,13 @@
   <!-- 3D viewer: 3Dmol.js (vendored, pinned). The 3D geometry is computed in
        worker3d.js (OpenChemLib, lib/conformer.js). -->
   <script src="vendor/3Dmol-min.js"></script>
+  <!-- Predicted NMR panel: prediction runs in workernmr.js; the page only
+       needs the spectra and plot helpers. -->
+  <script src="lib/nmrspectra.js"></script>
+  <script src="lib/nmrplot.js"></script>
+  <script src="lib/bruker.js"></script>
+  <script src="lib/brukerview.js"></script>
+  <script src="lib/nmrpanel.js"></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -87,6 +94,8 @@
             <button type="button" id="showall" class="secondary small" hidden>Show all</button>
             <button type="button" id="editmode" class="secondary small toggle-btn" aria-pressed="false"
               title="Edit mode: click an atom for elements, click a bond to change its order, shift-click a bond to delete it, drag from atom to atom to bond them">Edit</button>
+            <button type="button" id="nmrbtn" class="secondary small toggle-btn" aria-pressed="false" aria-controls="nmr"
+              title="Predicted NMR of the selected structure (panel below the drawing); Ctrl+C on a structure pins it as the subject">NMR</button>
             <button type="button" id="undo" class="secondary small" title="Undo (Ctrl+Z)" disabled>Undo</button>
             <button type="button" id="redo" class="secondary small" title="Redo (Ctrl+Y)" disabled>Redo</button>
           </div>
@@ -110,7 +119,7 @@
             <button type="button" id="save" class="secondary small" title="Download the page as a .peptide.json project">Save</button>
             <button type="button" id="open" class="secondary small" title="Open a .peptide.json project, .mol, .sdf or ChemDraw .cdx / .cdxml (or drop it on the page)">Open</button>
             <button type="button" id="addpage" class="secondary small" title="Add a .peptide.json project, .mol, .sdf or ChemDraw .cdx / .cdxml to the current page, to the right of what is there">Add to page</button>
-            <input type="file" id="file" accept=".json,.mol,.sdf,.sd,.cdxml,.cdx" hidden>
+            <input type="file" id="file" accept=".json,.mol,.sdf,.sd,.cdxml,.cdx,.zip" hidden>
           </div>
         </div>
         <p id="edithint" class="edithint muted small" hidden>Edit mode: click an atom to change or delete it, click a bond to cycle 1 → 2 → 3, shift-click a bond to delete it, drag from atom to atom to bond them. Right-click a chip to swap or rename it.</p>
@@ -122,6 +131,7 @@
             <button type="button" class="tool" data-tool="select" data-flyout="select" aria-pressed="true" aria-label="Select (V)" title="Select (V): click or drag a box to select, drag a selection to move it. Press ↓ or hold for options: marquee or lasso"><span class="flymark" aria-hidden="true"></span></button>
             <button type="button" class="tool" data-tool="bond" data-flyout="bond" aria-pressed="false" aria-label="Bond (B)" title="Bond (B): click empty page for a new bond, click an atom to extend it, drag from an atom to draw a bond, click a bond to change it. Press ↓ or hold for options: single, double, triple, wedge or hash"><span class="flymark" aria-hidden="true"></span></button>
             <button type="button" class="tool" data-tool="chain" aria-pressed="false" aria-label="Chain (C)" title="Chain (C): drag from an atom or empty page to draw a zig-zag carbon chain (Esc cancels)"></button>
+            <button type="button" class="tool" data-tool="ring" data-flyout="ring" aria-pressed="false" aria-label="Ring (R)" title="Ring (R): click empty page for a ring, click an atom to hang a ring from it, click a bond to fuse a ring onto it; drag to set the direction. Press ↓ or hold for options: benzene, cyclohexane, cyclopentane, cyclopropane, cyclobutane, cycloheptane"><span class="flymark" aria-hidden="true"></span></button>
             <button type="button" class="tool" data-tool="atom" data-flyout="atom" aria-pressed="false" aria-label="Atom (L)" title="Atom (L): click an atom to change its element, click empty page for a new atom. Press ↓ or hold for options: C, H, N, O, S, P, F, Cl, Br, I, charge + or −"><span class="flymark" aria-hidden="true"></span></button>
             <button type="button" class="tool" data-tool="erase" aria-pressed="false" aria-label="Eraser (E)" title="Eraser (E)"></button>
             <button type="button" class="tool" data-tool="text" aria-pressed="false" aria-label="Text (T)" title="Text (T)"></button>
@@ -147,6 +157,9 @@
       <!-- Side panel -->
       <aside id="side" class="side panel" aria-label="Formula and masses"></aside>
     </div>
+
+    <!-- Predicted NMR (lib/nmrpanel.js) -->
+    <section id="nmr" class="nmr panel" aria-label="Predicted NMR" hidden></section>
   </div>
 </body>
 </html>

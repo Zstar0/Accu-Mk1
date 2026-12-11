@@ -149,16 +149,17 @@
   // What is under SVG point `p`: the nearest atom within 0.35 bond lengths,
   // else the nearest bond within 0.25 bond lengths, else null.
   // pts: atom SVG positions; bonds: [{a, b}]; bondLen: one bond in SVG units.
-  function hitTest(p, pts, bonds, bondLen) {
+  function hitTest(p, pts, bonds, bondLen, wide) {
+    const ar = wide ? 0.45 : 0.35, br = wide ? 0.3 : 0.25; // the drawing tools get a little more room
     let best = null;
     pts.forEach((q, i) => {
       const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
-      if (d <= 0.35 * bondLen && (!best || d < best.d)) best = { kind: "atom", index: i, d };
+      if (d <= ar * bondLen && (!best || d < best.d)) best = { kind: "atom", index: i, d };
     });
     if (best) return { kind: best.kind, index: best.index };
     bonds.forEach((b, i) => {
       const d = distToSegment(p, pts[b.a], pts[b.b]);
-      if (d <= 0.25 * bondLen && (!best || d < best.d)) best = { kind: "bond", index: i, d };
+      if (d <= br * bondLen && (!best || d < best.d)) best = { kind: "bond", index: i, d };
     });
     return best ? { kind: best.kind, index: best.index } : null;
   }
@@ -443,6 +444,7 @@
     if (n.endsWith(".sdf") || n.endsWith(".sd")) return "sdf";
     if (n.endsWith(".cdxml")) return "cdxml";
     if (n.endsWith(".cdx")) return "cdx"; // binary ChemDraw (lib/cdxml.js readCdx)
+    if (n.endsWith(".zip")) return "bruker"; // a zipped Bruker experiment folder (lib/bruker.js), shown in the NMR panel
     return null;
   }
 
