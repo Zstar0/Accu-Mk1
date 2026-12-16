@@ -6,6 +6,9 @@
 - **Variance certificates keep their per-vial results when a peptide is renamed.** The results were filed under the name from before the rename, so the certificate could not find them.
 - **The variance screen agrees with the certificate after a rename.** An older identity result that holds the previous peptide name no longer shows as not conforming.
 
+### Build
+- **Five backend packages are pinned to the versions production runs.** A rebuild would otherwise have picked up newer ones without review. Nothing a user sees changes.
+
 ## v1.66.0 - 2026-12-10
 
 ### Lab tools
