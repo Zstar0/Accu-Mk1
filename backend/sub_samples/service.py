@@ -2620,6 +2620,7 @@ def _fetch_mk1_results_for_host(
     known; legacy rows keep their raw keyword unchanged.
     """
     from models import LimsAnalysis, LimsAnalysisPromotion, AnalysisService, Peptide
+    from coa.identity_verdict import identity_verdict
     from sub_samples.variance import identity_conforms
     from coa.variance_series import _category, _NATIVE_KWS
     from coa.hplc_shim import slot_wires, wire_keyword
@@ -2725,6 +2726,12 @@ def _fetch_mk1_results_for_host(
                 peptide_name=pep.name if pep is not None else None,
                 result_options=options,
             )
+            if entry["conforms"] is False:
+                # A legacy row holds the peptide name it was written with; after
+                # a catalog rename only the COA's rule still recognizes it.
+                entry["conforms"] = identity_verdict(
+                    db, result=r.result_value, analysis_service_id=r.analysis_service_id,
+                )
         raw_kw = (r.keyword or "").strip()
         if svc is not None and svc.origin == "mk1" and raw_kw.upper() in _NATIVE_KWS:
             key = wire_keyword(raw_kw, r.slot, n_slots)
