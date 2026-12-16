@@ -99,6 +99,7 @@ export default tseslint.config(
       'dist/**',
       'node_modules/**',
       'src/vendor/**', // vendored MIT code, see src/vendor/plannotator/VENDORED.md
+      'public/lab-tools/**', // static lab tools copied unchanged, see public/lab-tools/README.md
       'src-tauri/target/**',
       'src-tauri/gen/**',
       '*.config.js',

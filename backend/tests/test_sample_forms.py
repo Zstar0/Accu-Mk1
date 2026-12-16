@@ -250,7 +250,7 @@ def test_list_forms_counts_samples_and_hides_inactive_by_default(client, db, for
     assert [r["name"] for r in rows] == ["Lyophilized Powder", "Pen", "Nasal Spray"]
     assert rows[0] == {"id": forms["lyo"].id, "name": "Lyophilized Powder", "route": "injectable",
                        "is_default": True, "active": True, "sort_order": 10,
-                       "icon": "powder_vial", "sample_count": 2}
+                       "icon": "powder_vial", "asks_liquid_volume": False, "sample_count": 2}
     assert rows[1]["icon"] is None                        # no icon set: the UI draws the generic one
     assert rows[1]["sample_count"] == 0
     everything = client.get("/api/sample-forms", params={"include_inactive": "true"}).json()
@@ -386,3 +386,123 @@ def test_activity_log_form_change_from_no_form_reads_none(client, db):
     ev = next(e for e in (events if isinstance(events, list) else events["events"])
               if e["event"] == "sample_form_changed")
     assert ev["label"] == "Form changed: none → Nasal Spray"
+
+
+# ── website order form (2026-12-01): asks_liquid_volume, s2s list, signal meta ──
+
+def test_asks_liquid_volume_create_patch_and_log(client, db, forms):
+    r = client.post("/api/sample-forms", json={"name": "Vial", "route": "injectable",
+                                               "asks_liquid_volume": True})
+    assert r.status_code == 201, r.text
+    assert r.json()["asks_liquid_volume"] is True
+    assert client.post("/api/sample-forms",
+                       json={"name": "Drops", "route": "oral"}).json()["asks_liquid_volume"] is False
+    r = client.patch(f"/api/sample-forms/{forms['pen'].id}", json={"asks_liquid_volume": True})
+    assert r.status_code == 200 and r.json()["asks_liquid_volume"] is True
+    r = client.patch(f"/api/sample-forms/{forms['pen'].id}", json={"asks_liquid_volume": False})
+    assert r.status_code == 200 and r.json()["asks_liquid_volume"] is False   # False is not dropped
+    log = db.execute(select(CatalogChangeLog).where(
+        CatalogChangeLog.entity_type == "sample_form",
+        CatalogChangeLog.entity_pk == forms["pen"].id)).scalars().all()
+    assert len(log) == 2 and set(log[0].details["changed"]) == {"asks_liquid_volume"}
+    assert client.patch(f"/api/sample-forms/{forms['pen'].id}",
+                        json={"asks_liquid_volume": "maybe"}).status_code == 422
+
+
+def test_s2s_sample_forms_requires_token(client, monkeypatch, forms):
+    monkeypatch.setenv("ACCUMK1_INTERNAL_SERVICE_TOKEN", "tok")
+    assert client.get("/s2s/sample-forms").status_code == 401
+    assert client.get("/s2s/sample-forms", headers={"X-Service-Token": "bad"}).status_code == 401
+
+
+def test_s2s_sample_forms_lists_active_forms_in_order_with_every_key(client, db, monkeypatch, forms):
+    monkeypatch.setenv("ACCUMK1_INTERNAL_SERVICE_TOKEN", "tok")
+    forms["pen"].asks_liquid_volume = True
+    forms["nasal"].sort_order = 5                       # moves first
+    db.commit()
+    r = client.get("/s2s/sample-forms", headers={"X-Service-Token": "tok"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert set(body) == {"forms", "generated_at"}
+    assert [f["name"] for f in body["forms"]] == ["Nasal Spray", "Lyophilized Powder", "Pen"]
+    assert body["forms"][2] == {"id": forms["pen"].id, "name": "Pen", "route": "injectable",
+                                "icon": None, "is_default": False, "sort_order": 20,
+                                "asks_liquid_volume": True}
+    assert body["forms"][1]["is_default"] is True and body["forms"][1]["icon"] == "powder_vial"
+
+
+def test_signal_meta_sample_form_id_is_honoured_on_create(db, forms):
+    row = _peptide(db, SampleFormId=forms["pen"].id)
+    assert row.sample_form_id == forms["pen"].id
+    as_text = _peptide(db, "P-2002", "AR_UID_2", SampleFormId=f" {forms['nasal'].id} ")
+    assert as_text.sample_form_id == forms["nasal"].id
+
+
+@pytest.mark.parametrize("bad", ["retired", 9999, "abc", True, 1.5, [1], 10**20, -1])
+def test_signal_meta_bad_sample_form_id_falls_back_to_default(db, forms, caplog, bad):
+    raw = forms["retired"].id if bad == "retired" else bad
+    with caplog.at_level("WARNING", logger="sample_forms.service"):
+        row = _peptide(db, SampleFormId=raw)
+    assert row.sample_form_id == forms["lyo"].id
+    assert "ordered_sample_form_ignored" in caplog.text
+
+
+def test_signal_meta_sample_form_id_ignored_for_a_type_without_forms(db, forms):
+    bw = _peptide(db, "PB-0001", "AR_UID_2", getSampleTypeTitle="Bacteriostatic Water",
+                  SampleFormId=forms["pen"].id)
+    assert bw.sample_form_id is None
+
+
+@pytest.mark.parametrize("raw,stored", [(3, "3.000"), ("2.5", "2.500"), (10000, "10000.000"),
+                                        (0.0004, None), (0, None), (-1, None), (10000.5, None),
+                                        ("nan", None), ("inf", None), ("lots", None),
+                                        (-1e30, None), ("-1e30", None), (10**400, None),
+                                        (True, None), (None, None), ("", None)])
+def test_signal_meta_liquid_volume_stored_only_when_valid(db, forms, raw, stored):
+    row = _peptide(db, SampleFormId=forms["pen"].id, LiquidVolumeMl=raw)
+    db.commit()
+    db.refresh(row)
+    assert (None if row.liquid_volume_ml is None else f"{row.liquid_volume_ml:.3f}") == stored
+    assert row.sample_form_id == forms["pen"].id         # a bad volume never touches the form
+
+
+def test_resignal_never_changes_ordered_form_or_volume(db, forms):
+    row = _peptide(db, SampleFormId=forms["pen"].id, LiquidVolumeMl=3)
+    db.commit()
+    again = _peptide(db, SampleFormId=forms["nasal"].id, LiquidVolumeMl=9, ClientSampleID="CS-9")
+    assert again.id == row.id and again.client_sample_id == "CS-9"
+    assert again.sample_form_id == forms["pen"].id
+    assert float(again.liquid_volume_ml) == 3.0
+
+
+def test_retest_keeps_original_form_over_meta_form(db, forms):
+    original = _peptide(db, "P-1", "AR_UID_1", SampleFormId=forms["nasal"].id)
+    retest = _peptide(db, "P-2", "AR_UID_2", RetestOfSampleId=original.sample_id,
+                      SampleFormId=forms["pen"].id)
+    assert retest.sample_form_id == forms["nasal"].id
+
+
+def test_liquid_volume_survives_both_sample_page_http_routes(client, db, forms, monkeypatch):
+    """Both reads go through a response_model, which drops undeclared keys."""
+    _peptide(db, SampleFormId=forms["pen"].id, LiquidVolumeMl="3")
+    db.commit()
+    r = client.get("/registry/sample/P-2001/details")
+    assert r.status_code == 200, r.text
+    assert r.json()["liquid_volume_ml"] == 3.0
+    monkeypatch.setattr(main, "SENAITE_URL", "http://senaite.test")
+    monkeypatch.setattr(main, "_senaite_lookup_cache", {
+        "P-2001": (time.time(), SenaiteLookupResult(sample_id="P-2001", analytes=[])),
+    })
+    r = client.get("/wizard/senaite/lookup", params={"id": "P-2001", "no_cache": "false"})
+    assert r.status_code == 200, r.text
+    assert r.json()["liquid_volume_ml"] == 3.0
+
+
+def test_native_details_carries_liquid_volume(db, forms):
+    from sub_samples.registry_details import build_native_details
+    _peptide(db, SampleFormId=forms["pen"].id, LiquidVolumeMl="3")
+    _peptide(db, "P-2002", "AR_UID_2")
+    db.commit()
+    assert build_native_details(db, "P-2001").liquid_volume_ml == 3.0
+    assert build_native_details(db, "P-2002").liquid_volume_ml is None
+    assert build_native_details(db, "P-0000").liquid_volume_ml is None

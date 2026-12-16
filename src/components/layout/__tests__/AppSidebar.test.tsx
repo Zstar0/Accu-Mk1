@@ -162,6 +162,7 @@ describe('AppSidebar — Customers entry (Phase 29-03)', () => {
       'COA Explorer',
       'Digital COA',
       'Chromatographs',
+      'AccuMol',
     ])
   })
 
@@ -238,5 +239,16 @@ describe('AppSidebar — Customers entry (Phase 29-03)', () => {
     renderSidebar()
     fireEvent.click(screen.getByRole('button', { name: 'Documents' }))
     expect(uiState.navigateTo).toHaveBeenCalledWith('reports', 'documents')
+  })
+
+  it('AccuMol opens the static tool in a new tab, not an in-app section', () => {
+    localStorage.setItem(
+      'sidebar-expanded-sections',
+      JSON.stringify({ 'accumark-tools': true })
+    )
+    renderSidebar()
+    const link = screen.getByRole('link', { name: 'AccuMol' })
+    expect(link).toHaveAttribute('href', '/lab-tools/tools/accumol/index.html')
+    expect(link).toHaveAttribute('target', '_blank')
   })
 })

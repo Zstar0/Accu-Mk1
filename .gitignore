@@ -39,6 +39,8 @@ playwright/.cache/
 
 # Local data
 data/
+# AccuMol reference data is part of the app, not local data
+!public/lab-tools/tools/accumol/data/
 # Root .env (secrets) — .env.development, .env.production, .env.docker* are committed (no secrets)
 .env
 # Backend .env files contain secrets (DB passwords, JWT secret, API keys)

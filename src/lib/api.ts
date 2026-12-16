@@ -1694,6 +1694,9 @@ export interface AdditionalCOAConfig {
     address?: string
     logo_url?: string
     chromatograph_background_url?: string
+    /** Admin-only per-ACOA overrides (exception to the COA display policy). */
+    lot_override?: string | null
+    sample_image_url?: string | null
   }
   generation_id: string | null
   verification_code: string | null
@@ -2520,6 +2523,7 @@ export interface PeptideRecord {
   prep_vial_count: number
   hplc_aliases?: string[] | null
   display_aliases?: string[] | null
+  website_aliases?: WebsiteAliases | null
   iu_per_mg?: number | null
   iu_from?: string | null
   created_at: string
@@ -2594,6 +2598,10 @@ export async function createPeptide(
   }
 }
 
+/** Display aliases the website order form offers. Key present = offered;
+ *  an empty list = every customer; otherwise only those WordPress users. */
+export type WebsiteAliases = Record<string, { id: number; label: string }[]>
+
 export async function updatePeptide(
   peptideId: number,
   data: Partial<PeptideCreateInput & {
@@ -2602,6 +2610,7 @@ export async function updatePeptide(
     prep_vial_count: number
     hplc_aliases: string[] | null
     display_aliases: string[] | null
+    website_aliases: WebsiteAliases | null
     iu_per_mg: number | null
     iu_from: string | null
     component_vial_assignments: Record<string, number>
@@ -4588,6 +4597,20 @@ export interface SenaiteLookupResult {
   sample_form_id?: number | null
   sample_form_name?: string | null
   sample_form_eligible?: boolean
+  /** Liquid quantity (mL) the customer declared on the website order form. */
+  liquid_volume_ml?: number | null
+  /** What the website order came to: this sample's lines before discount
+   *  codes and as charged, and the whole order's totals. All null on orders
+   *  placed before the amounts were sent. 0 is a real amount (a free order). */
+  wc_subtotal?: number | null
+  wc_charged_total?: number | null
+  order_totals?: {
+    subtotal?: number | null
+    discount?: number | null
+    total?: number | null
+    currency?: string | null
+    coupon_codes?: string[] | null
+  } | null
   /** Task 5: which LIMS owns this sample's canonical record — 'mk1' = native-
    *  born (Analytes card switches to Relabel-only mode); 'senaite' = legacy.
    *  Null when unresolved. */

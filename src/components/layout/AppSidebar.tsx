@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   ChevronRight,
+  ExternalLink,
   Database,
   FlaskConical,
   Microscope,
@@ -48,11 +49,22 @@ import { useAuthStore } from '@/store/auth-store'
 import { logout } from '@/lib/auth-api'
 import { useBoardsNavVisible } from '@/services/boards'
 
-interface SubItem {
+interface SectionSubItem {
   id: ActiveSubSection
   label: string
   adminOnly?: boolean
 }
+
+// A sub-item that opens a static page (served from public/) in a new tab
+// instead of switching the in-app section.
+interface LinkSubItem {
+  id: string
+  label: string
+  adminOnly?: boolean
+  href: string
+}
+
+type SubItem = SectionSubItem | LinkSubItem
 
 interface NavItem {
   id: ActiveSection
@@ -159,6 +171,13 @@ const navItems: NavItem[] = [
       { id: 'coa-explorer', label: 'COA Explorer' },
       { id: 'digital-coa', label: 'Digital COA' },
       { id: 'chromatographs', label: 'Chromatographs' },
+      // AccuMol: peptide structures and masses. Static browser tool copied
+      // from tools-josh; see public/lab-tools/README.md.
+      {
+        id: 'accumol',
+        label: 'AccuMol',
+        href: '/lab-tools/tools/accumol/index.html',
+      },
     ],
   },
   {
@@ -273,6 +292,22 @@ export function AppSidebar() {
                         <CollapsibleContent>
                           <SidebarMenuSub>
                             {visibleSubItems?.map(subItem => {
+                              if ('href' in subItem) {
+                                return (
+                                  <SidebarMenuSubItem key={subItem.id}>
+                                    <SidebarMenuSubButton asChild>
+                                      <a
+                                        href={subItem.href}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        <span>{subItem.label}</span>
+                                        <ExternalLink className="ml-auto h-3 w-3 opacity-60" />
+                                      </a>
+                                    </SidebarMenuSubButton>
+                                  </SidebarMenuSubItem>
+                                )
+                              }
                               // 'customer-detail' is a child view of 'customers' — keep parent highlighted (Phase 29 RESEARCH §11 #8)
                               const isSubActive =
                                 isActive &&

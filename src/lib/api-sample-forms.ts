@@ -20,6 +20,8 @@ export interface SampleForm {
   sort_order: number
   /** null (or a key this build does not know) draws the generic icon */
   icon: string | null
+  /** The website order form asks the customer for a liquid quantity (mL). */
+  asks_liquid_volume: boolean
   sample_count: number
 }
 export interface SampleFormCreate {
@@ -27,6 +29,7 @@ export interface SampleFormCreate {
   route: SampleFormRoute
   sort_order?: number
   icon?: SampleFormIconKey
+  asks_liquid_volume?: boolean
 }
 export interface SampleFormUpdate {
   name?: string
@@ -34,6 +37,7 @@ export interface SampleFormUpdate {
   sort_order?: number
   active?: boolean
   icon?: SampleFormIconKey
+  asks_liquid_volume?: boolean
   /** The default only ever moves: the server accepts `true`, never `false`. */
   is_default?: true
 }

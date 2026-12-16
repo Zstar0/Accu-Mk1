@@ -1,5 +1,69 @@
 # Changelog
 
+## v1.66.1 - 2026-12-15
+
+### COA
+- **Variance certificates keep their per-vial results when a peptide is renamed.** The results were filed under the name from before the rename, so the certificate could not find them.
+- **The variance screen agrees with the certificate after a rename.** An older identity result that holds the previous peptide name no longer shows as not conforming.
+
+### Build
+- **Five backend packages are pinned to the versions production runs.** A rebuild would otherwise have picked up newer ones without review. Nothing a user sees changes.
+
+## v1.66.0 - 2026-12-10
+
+### Lab tools
+- **AccuMol predicts NMR.** A new NMR button opens a panel under the drawing with predicted 1H, 13C, HSQC, COSY, TOCSY and HMBC spectra for the selected structure, in a choice of solvents. The values are estimates for an unstructured peptide; the panel says so and lists its sources.
+- **A measured Bruker spectrum can be laid under the prediction.** "Open Bruker data" in the NMR panel takes an experiment folder or a .zip. The files are read in the browser; nothing is uploaded.
+- **AccuMol has a ring tool**, and it now starts on a blank page. The examples are in the Library menu.
+
+## v1.65.0 - 2026-12-10
+
+### Lab tools
+- **AccuMol is in the sidebar.** AccuMark Tools has a new AccuMol item. It opens Josh's peptide structure and mass tool in a new tab: type a sequence or paste a SMILES and it draws the structure and gives the formula, the monoisotopic and average mass, the charge states and the isotope pattern. It runs entirely in the browser and saves nothing to Accu-Mk1.
+
+## v1.64.1 - 2026-12-08
+
+### Build
+- **The backend's event-loop library is pinned to the version production ran before 1.64.0.** The 1.64.0 build picked up uvloop 0.24.0 over 0.23.0 without review. Nothing a user sees changes.
+
+## v1.64.0 - 2026-12-08
+
+### COA
+- **The HPLC profile's method, prep, basis note and footnotes now reach the certificate.** Accu-Mk1 sends the text of the sample's HPLC analysis profile with every Generate COA, and the COA builder prints it on page 1 under the Identity / Quantity / Purity rows (single and blend) and on the digital COA. A profile with no text changes nothing.
+- **Saving the HPLC profile refuses text that cannot fit page 1.** Eight lines fit. A longer text is refused at the save with a message that says how many lines it needs, so it can no longer block Generate COA later.
+
+## v1.63.0 - 2026-12-07
+
+### Orders
+- **The sample page shows what the website order was charged.** Order Details has two new rows: "Charged (sample)", what this sample's order lines came to after discount codes (with the before-discount amount struck through when they differ), and "Order total", the whole order as charged, with any discount code. Every user can see them. They appear only on orders placed after the website starts sending the amounts; older orders show neither row. The amounts are as charged when the order was placed, so a later refund is not shown.
+
+## v1.62.0 - 2026-12-07
+
+### Website order builder
+These support the new order builder on the website. Nothing changes for today's orders until the website's switch is turned on.
+- **Sample Forms can ask for a liquid quantity.** Settings, Sample Forms has a new "Ask for liquid quantity" box. A customer who picks that form on the website is asked for the quantity in mL, and the sample page shows "Liquid quantity" when one was given.
+- **A COA display alias can be offered on the website.** In Peptide Config, Aliases, each alias has a "Show on website" switch and an optional customer limit. Every existing alias starts off. Removing the last customer from a limited alias takes it off the website; it never opens it to every customer.
+- **Builder orders arrive with the customer's picks.** A sample ordered in the builder is created with its form, liquid quantity and COA name already set. The lab can still change them. A bad value from the website is ignored and the sample is still created.
+
+### PCR worksheet
+- **The samples list sorts by its columns, and the plate follows.** Order #, Sample ID, Sample identity, Received, Due and Priority are clickable headers. Print, Preview and the QuantStudio and CSV exports use the same order, and the sort is shared so every analyst sees the plate that will print. This replaces the "Order wells by order #" checkbox; Order # stays the default. After a print, locked wells stay put and a sort moves only the unlocked samples.
+## v1.61.2 - 2026-12-03
+
+### Stability
+- **Generate COA no longer freezes Mk1 for everyone.** On a busy sample page, Generate COA (and Regen Primary, the regular child certificate and per-vial certificates) could stall the whole app for 30 seconds, then show errors on flags and other pages. The order lookup and certificate assembly now run off the main request loop, so other pages keep working while a certificate builds.
+- **The HPLC analysis history list loads only what it shows.** It used to read every stored run in full, raw injection data included, which pushed the server's memory from about 1 GB to almost 5 GB on one large request. It now reads just the listed columns, and a page is capped at 1,000 rows.
+
+## v1.61.1 - 2026-12-01
+
+### Native samples
+- **Relabel works after a retest.** When a customer mislabels a peptide and the bench catches it with a failed identity and retests, the Relabel button now moves the slot to the right peptide instead of saying "retest/retract first" forever. The old runs keep their old label as history. This also covers a first run that was already promoted, once the parent rows are retested. A slot whose retest copy was rejected or retracted still blocks, because the old run is the current result again.
+- **Superseded runs can no longer be promoted.** A row replaced by a live retest is refused by Promote; promote the retest row instead. In the vial table, native retest chains stay grouped by slot after a relabel, so the old rows no longer show as current "Ready to Promote" rows.
+
+## v1.61.0 - 2026-11-24
+
+### Additional COAs
+- **Admins can set a lot and photo override on one additional COA.** The additional COA card on the sample page has a new override block: a lot that prints on that COA only, and a photo URL (a JPG or PNG in our WordPress media library). It takes effect on the next Regen. Everyone else sees the values read-only once one is set. This is an exception to the COA display policy, so each use needs sign-off.
+
 ## v1.60.0 - 2026-11-11
 
 ### Customer Insights
