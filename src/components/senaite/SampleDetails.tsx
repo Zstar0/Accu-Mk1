@@ -2675,6 +2675,18 @@ function ControlRow({
   )
 }
 
+/** "$179.10" for the Order Details money rows; falls back to USD. */
+function formatOrderMoney(amount: number, currency?: string | null): string {
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: currency || 'USD',
+    }).format(amount)
+  } catch {
+    return `$${amount.toFixed(2)}`
+  }
+}
+
 function DataRow({
   label,
   value,
@@ -2999,6 +3011,10 @@ function AdditionalCoaCard({
   ) => void
   onRegenerated: () => void
 }) {
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin')
+  const hasOverride = !!(
+    coa.coa_info.lot_override || coa.coa_info.sample_image_url
+  )
   const [open, setOpen] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [regenerating, setRegenerating] = useState(false)
@@ -3216,9 +3232,44 @@ function AdditionalCoaCard({
                 onSave={updateCoaField('chromatograph_background_url')}
                 onSaved={updateCoaState('chromatograph_background_url')}
               />
+              {/* Lot + photo override: admins edit, everyone else sees it
+                  read-only once one is set. Server enforces the admin gate. */}
+              {(isAdmin || hasOverride) && (
+                <div className="mt-1.5 rounded-md border border-amber-500/30 bg-amber-500/5 px-2 pb-1">
+                  <p className="pt-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+                    Override for this additional COA only. An exception to the
+                    COA display policy, so each use needs sign-off. Takes effect
+                    on the next Regen.
+                  </p>
+                  <EditableDataRow
+                    label="Lot override"
+                    value={coa.coa_info.lot_override ?? null}
+                    mono
+                    readOnly={!isAdmin}
+                    onSave={updateCoaField('lot_override')}
+                    onSaved={updateCoaState('lot_override')}
+                  />
+                  <EditableDataRow
+                    label="Photo URL"
+                    value={coa.coa_info.sample_image_url ?? null}
+                    truncateStart
+                    readOnly={!isAdmin}
+                    onSave={updateCoaField('sample_image_url')}
+                    onSaved={updateCoaState('sample_image_url')}
+                  />
+                  {isAdmin && (
+                    <p className="pb-1 text-[10px] text-muted-foreground">
+                      Photo must be a JPG or PNG in our WordPress media library.
+                      Clear a field to go back to the parent sample&apos;s
+                      value.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
             {(coa.coa_info.logo_url ||
-              coa.coa_info.chromatograph_background_url) && (
+              coa.coa_info.chromatograph_background_url ||
+              coa.coa_info.sample_image_url) && (
               <div className="flex items-start gap-2 shrink-0">
                 {coa.coa_info.logo_url && (
                   <div className="flex flex-col items-center gap-1">
@@ -3245,6 +3296,20 @@ function AdditionalCoaCard({
                     </div>
                     <span className="text-[9px] text-muted-foreground">
                       Chromat.
+                    </span>
+                  </div>
+                )}
+                {coa.coa_info.sample_image_url && (
+                  <div className="flex flex-col items-center gap-1">
+                    <div className="h-10 w-14 rounded border bg-white flex items-center justify-center overflow-hidden">
+                      <img
+                        src={coa.coa_info.sample_image_url}
+                        alt="Override sample photo"
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    </div>
+                    <span className="text-[9px] text-muted-foreground">
+                      Photo
                     </span>
                   </div>
                 )}
@@ -5862,6 +5927,13 @@ export function SampleDetails() {
                       />
                     </ControlRow>
                   )}
+                  {/* Declared by the customer on the website order form. */}
+                  {data.liquid_volume_ml != null && (
+                    <DataRow
+                      label="Liquid quantity"
+                      value={`${data.liquid_volume_ml} mL`}
+                    />
+                  )}
                   {/* Priority — editable in every lifecycle state (2026-09-10). */}
                   <ControlRow label="Priority">
                     <PriorityGlyph priority={data.priority} size="row" />
@@ -5995,6 +6067,48 @@ export function SampleDetails() {
                     value={data.vendor_name}
                     sourceGlyph={fieldGlyph('vendor_name', 'Vendor/Mfr')}
                   />
+                  {/* What the website charged. Absent on orders placed before
+                      the amounts were sent; $0.00 is a real charge. */}
+                  {data.wc_charged_total != null && (
+                    <DataRow
+                      label="Charged (sample)"
+                      value={
+                        <span title="This sample's order lines, after discount codes">
+                          {formatOrderMoney(
+                            data.wc_charged_total,
+                            data.order_totals?.currency
+                          )}
+                          {data.wc_subtotal != null &&
+                            data.wc_subtotal !== data.wc_charged_total && (
+                              <span className="ml-2 text-xs text-muted-foreground line-through">
+                                {formatOrderMoney(
+                                  data.wc_subtotal,
+                                  data.order_totals?.currency
+                                )}
+                              </span>
+                            )}
+                        </span>
+                      }
+                    />
+                  )}
+                  {data.order_totals?.total != null && (
+                    <DataRow
+                      label="Order total"
+                      value={
+                        <span title="The whole order as charged. A later refund is not shown here.">
+                          {formatOrderMoney(
+                            data.order_totals.total,
+                            data.order_totals.currency
+                          )}
+                          {(data.order_totals.coupon_codes?.length ?? 0) > 0 && (
+                            <span className="ml-2 text-xs text-muted-foreground">
+                              code {data.order_totals.coupon_codes?.join(', ')}
+                            </span>
+                          )}
+                        </span>
+                      }
+                    />
+                  )}
                   <DataRow
                     label="Shipping"
                     value={data.shipping_carrier}

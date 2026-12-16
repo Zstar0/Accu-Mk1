@@ -105,10 +105,16 @@ def _series_keys(rows) -> dict:
 
     A peptide with a peptide-specific identity row is keyed by that identity
     service's title prefix (first row wins); peptides without one fall back to
-    `peptide.name` at lookup time (see _key_for)."""
+    `peptide.name` at lookup time (see _key_for).
+
+    Native rows (peptide_id on the ROW) always use `peptide.name`: COABuilder
+    gets their slot name from hplc_shim.slot_wires, which is the live name, while
+    the row title keeps the name from before any catalog rename."""
     keys: dict[int, str] = {}
     for la, svc, pep in rows:
         if pep is None or pep.id in keys or _category(la.keyword) != "identity":
+            continue
+        if la.peptide_id is not None:
             continue
         name = _identity_title_name(getattr(svc, "title", None)) or _identity_title_name(la.title)
         if name:

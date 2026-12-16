@@ -3597,6 +3597,12 @@ class PeptideCreate(BaseModel):
     analyte_class: str = "peptide"  # 'peptide' | 'additive'
 
 
+class WebsiteAliasCustomer(BaseModel):
+    """A customer a website alias is limited to. id = WordPress user id."""
+    id: int = Field(gt=0, lt=2**31)
+    label: str = Field("", max_length=320)
+
+
 class PeptideUpdate(BaseModel):
     """Schema for updating a peptide."""
     name: Optional[str] = None
@@ -3605,6 +3611,8 @@ class PeptideUpdate(BaseModel):
     prep_vial_count: Optional[int] = None
     hplc_aliases: Optional[list[str]] = None  # Alternate names used in HPLC filenames
     display_aliases: Optional[list[str]] = None  # Approved customer-facing COA display aliases
+    # Aliases the website order form offers: {alias: [customers]}; [] = every customer.
+    website_aliases: Optional[dict[str, list[WebsiteAliasCustomer]]] = None
     iu_per_mg: Optional[float] = Field(None, gt=0, le=1000)  # COA quantity display factor (coa/iu_display.py)
     iu_from: Optional[datetime] = None  # Samples ordered from here on print IU; locked once set
     method_ids: Optional[list[int]] = None  # Set all method assignments (one per instrument)
@@ -3682,6 +3690,7 @@ class PeptideResponse(BaseModel):
     prep_vial_count: int = 1
     hplc_aliases: Optional[list[str]] = None
     display_aliases: Optional[list[str]] = None
+    website_aliases: Optional[dict[str, list[WebsiteAliasCustomer]]] = None
     iu_per_mg: Optional[float] = None
     iu_from: Optional[datetime] = None
     created_at: datetime
@@ -6192,6 +6201,14 @@ async def update_peptide(peptide_id: int, data: PeptideUpdate, db: Session = Dep
     for field, value in update_data.items():
         setattr(peptide, field, value)
 
+    # The website offers approved aliases only: an alias that leaves the
+    # approved list loses its website entry in the same save.
+    if "display_aliases" in update_data or "website_aliases" in update_data:
+        approved = set(peptide.display_aliases or [])
+        peptide.website_aliases = {
+            a: c for a, c in (peptide.website_aliases or {}).items() if a in approved
+        } or None
+
     # User tracking — stamp updated_by, backfill created_by if missing
     peptide.updated_by_user_id = current_user.id
     peptide.updated_by_email = current_user.email
@@ -7135,11 +7152,11 @@ class HPLCAnalysisListResponse(BaseModel):
 
 
 @app.get("/hplc/analyses", response_model=HPLCAnalysisListResponse)
-async def get_hplc_analyses(
+def get_hplc_analyses(
     search: Optional[str] = None,
     peptide_id: Optional[int] = None,
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(50, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     _current_user=Depends(get_current_user),
 ):
@@ -7149,11 +7166,18 @@ async def get_hplc_analyses(
     Query params:
     - search: Filter by sample_id_label (partial match)
     - peptide_id: Filter by peptide
-    - limit/offset: Pagination
+    - limit/offset: Pagination (limit 1..1000)
+
+    Selects only the listed columns: whole rows carry raw_data (about 1.5 MB
+    each), and a limit=1000 pager took the backend to 4.9 GB (2026-12-02).
     """
     from sqlalchemy import func
 
-    base = select(HPLCAnalysis)
+    base = select(
+        HPLCAnalysis.id, HPLCAnalysis.sample_id_label, Peptide.abbreviation,
+        HPLCAnalysis.purity_percent, HPLCAnalysis.quantity_mg,
+        HPLCAnalysis.identity_conforms, HPLCAnalysis.created_at,
+    ).outerjoin(Peptide, Peptide.id == HPLCAnalysis.peptide_id)
     count_base = select(func.count(HPLCAnalysis.id))
 
     if search:
@@ -7166,27 +7190,24 @@ async def get_hplc_analyses(
     total = db.execute(count_base).scalar() or 0
 
     stmt = base.order_by(desc(HPLCAnalysis.created_at)).offset(offset).limit(limit)
-    analyses = db.execute(stmt).scalars().all()
-
-    # Build list items with peptide abbreviation
-    items = []
-    for a in analyses:
-        peptide = db.execute(select(Peptide).where(Peptide.id == a.peptide_id)).scalar_one_or_none()
-        items.append(HPLCAnalysisListItem(
+    items = [
+        HPLCAnalysisListItem(
             id=a.id,
             sample_id_label=a.sample_id_label,
-            peptide_abbreviation=peptide.abbreviation if peptide else "?",
+            peptide_abbreviation=a.abbreviation or "?",
             purity_percent=a.purity_percent,
             quantity_mg=a.quantity_mg,
             identity_conforms=a.identity_conforms,
             created_at=a.created_at,
-        ))
+        )
+        for a in db.execute(stmt).all()
+    ]
 
     return HPLCAnalysisListResponse(items=items, total=total)
 
 
 @app.get("/hplc/analyses/by-sample-prep/{sample_prep_id}", response_model=list[HPLCAnalysisResponse])
-async def get_analyses_by_sample_prep(
+def get_analyses_by_sample_prep(
     sample_prep_id: int,
     db: Session = Depends(get_db),
     _current_user=Depends(get_current_user),
@@ -13830,6 +13851,13 @@ class AdditionalCOAUpdateRequest(BaseModel):
     address: Optional[str] = None
     logo_url: Optional[str] = None
     chromatograph_background_url: Optional[str] = None
+    # Per-ACOA lot + sample photo override. Admin only: an exception to the COA
+    # display policy (DOC-0002 locks the photo and the received lot).
+    lot_override: Optional[str] = None
+    sample_image_url: Optional[str] = None
+
+
+_ACOA_ADMIN_ONLY_FIELDS = {"lot_override", "sample_image_url"}
 
 
 @app.patch("/explorer/additional-coas/{config_id}")
@@ -13839,6 +13867,8 @@ async def update_additional_coa_config(
     _current_user=Depends(get_current_user),
 ):
     """Update additional COA config branding (proxied to Integration Service)."""
+    if body.model_fields_set & _ACOA_ADMIN_ONLY_FIELDS and _current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
     try:
         url = f"{INTEGRATION_SERVICE_URL}/explorer/additional-coas/{config_id}"
         async with httpx.AsyncClient(verify=HTTPX_SSL_CONTEXT, timeout=15.0) as client:
@@ -14321,8 +14351,11 @@ async def _maybe_emit_regular_coa_child(db, sample_id, parent_row, primary_data)
     # section-less certificate.
     from coa.native_sections import NativeSectionsError
     from coa.wire_document import build_coa_wire_document
+    from fastapi.concurrency import run_in_threadpool
     try:
-        body["native_sections"] = build_coa_wire_document(db, parent_row)
+        # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+        body["native_sections"] = await run_in_threadpool(
+            build_coa_wire_document, db, parent_row)
     except NativeSectionsError as e:
         _logger.error("regular COA child aborted for %s: %s", sample_id, e.detail)
         return
@@ -14561,7 +14594,11 @@ async def generate_sample_coa(
                         # the gates below still query this session. The helper
                         # only reads, so the savepoint always rolls back.
                         _alc_sp = db.begin_nested()
-                        _alc_v = a_la_carte_verdict(db, _alc_parent, sections=None)
+                        # Worker thread, not the loop: the verdict calls IS and
+                        # opens a 2nd DB session (pool stall, 2026-12-03).
+                        from fastapi.concurrency import run_in_threadpool
+                        _alc_v = await run_in_threadpool(
+                            a_la_carte_verdict, db, _alc_parent, sections=None)
                         _alc_sp.rollback()
                         if _alc_v.eligible:
                             needs_chromatogram = False  # a la carte: no HPLC, no chromatogram to attach
@@ -14593,8 +14630,10 @@ async def generate_sample_coa(
         ).scalar_one_or_none()
         if _pre_parent is not None:
             try:
+                from fastapi.concurrency import run_in_threadpool
                 from sub_samples.service import fetch_sample_services, variance_lock_required
-                _vsvc = fetch_sample_services(sample_id)
+                # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+                _vsvc = await run_in_threadpool(fetch_sample_services, sample_id)
                 _variance_required = variance_lock_required(
                     (_vsvc or {}).get("services") or {}, _pre_parent.variance_locked_at
                 )
@@ -14659,8 +14698,10 @@ async def generate_sample_coa(
             # certificate must not be generated at all.
             from coa.native_sections import NativeSectionsError
             from coa.wire_document import build_coa_wire_document
+            from fastapi.concurrency import run_in_threadpool
             try:
-                _native_doc = build_coa_wire_document(db, _parent_row)
+                # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+                _native_doc = await run_in_threadpool(build_coa_wire_document, db, _parent_row)
             except NativeSectionsError as e:
                 return SampleCOAActionResponse(
                     success=False,
@@ -14896,7 +14937,10 @@ async def _generate_vial_coas_loop(db, parent, vials, parent_generation_id, exis
                 skipped.append(vial_seq)
                 continue
             try:
-                _vial_doc = build_vial_wire_document(
+                # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+                from fastapi.concurrency import run_in_threadpool
+                _vial_doc = await run_in_threadpool(
+                    build_vial_wire_document,
                     db, parent, subs_by_seq.get(vial_seq), vial_parent_ids=vial_ids)
             except NativeSectionsError as e:
                 errors.append({"vial_sequence": vial_seq, "error": f"COA aborted — {e.detail}"})
@@ -15719,8 +15763,10 @@ async def regen_primary_coa(
         # certificate must not be regenerated at all.
         from coa.native_sections import NativeSectionsError
         from coa.wire_document import build_coa_wire_document
+        from fastapi.concurrency import run_in_threadpool
         try:
-            _native_doc = build_coa_wire_document(db, _regen_parent)
+            # Worker thread: IS call + 2nd DB session (pool stall, 2026-12-03).
+            _native_doc = await run_in_threadpool(build_coa_wire_document, db, _regen_parent)
         except NativeSectionsError as e:
             return SampleCOAActionResponse(
                 success=False,
@@ -17895,10 +17941,15 @@ def _attach_sample_form(db: Session, result, row: Optional[LimsSample]) -> None:
     all three fields stay None/False for a SENAITE-only sample. The declared
     unit rides along: it follows the peptide record, so it is mutable too."""
     from coa.iu_display import declared_payload
+    from order_money import order_money_payload
     from sample_forms.service import form_payload
     shown = (result.get("declared_weight_mg") if isinstance(result, dict)
              else getattr(result, "declared_weight_mg", None))
-    payload = {**form_payload(db, row), **declared_payload(db, row, shown)}
+    payload = {**form_payload(db, row), **declared_payload(db, row, shown),
+               **order_money_payload(db, row),
+               "liquid_volume_ml": (float(row.liquid_volume_ml)
+                                    if row is not None and row.liquid_volume_ml is not None
+                                    else None)}
     if isinstance(result, dict):
         result.update(payload)
         return
@@ -21892,6 +21943,22 @@ def _validate_coa_text_macros(fields: dict) -> None:
             raise HTTPException(400, "COA text macros are not filled in footnote labels")
 
 
+def _validate_page1_fit(key: str, fields: dict) -> None:
+    """The HPLC profile's COA text prints on page 1 of every HPLC certificate
+    and COABuilder refuses a certificate whose text cannot fit. Refuse it at
+    the save instead, where the person typing it sees why."""
+    from catalog.hplc_keys import LEGACY_HPLC_KEY, NATIVE_HPLC_KEY
+    from coa.page1_fit import MAX_LINES, page1_line_count
+    if key not in (NATIVE_HPLC_KEY, LEGACY_HPLC_KEY):
+        return
+    n = page1_line_count(fields.get("coa_basis_note"), fields.get("coa_method_text"),
+                         fields.get("coa_prep_text"), fields.get("coa_footnotes"))
+    if n > MAX_LINES:
+        raise HTTPException(
+            400, f"The method, prep, basis and footnote text needs {n} lines on page 1 "
+                 f"of the certificate and {MAX_LINES} fit. Shorten it.")
+
+
 @app.get("/analysis-profiles", response_model=list[AnalysisProfileResponse])
 async def get_analysis_profiles(db: Session = Depends(get_db), _current_user=Depends(get_current_user)):
     from models import AnalysisProfile
@@ -21927,6 +21994,7 @@ async def create_analysis_profile(
         )
     _validate_coa_footnotes(data.coa_footnotes)
     _validate_coa_text_macros(data.model_dump())
+    _validate_page1_fit(data.key, data.model_dump())
     existing = db.execute(
         select(AnalysisProfile).where(AnalysisProfile.key == data.key)
     ).scalar_one_or_none()
@@ -22017,6 +22085,9 @@ async def update_analysis_profile(
     if "coa_footnotes" in fields:
         _validate_coa_footnotes(fields["coa_footnotes"])
     _validate_coa_text_macros(fields)
+    _P1 = ("coa_basis_note", "coa_method_text", "coa_prep_text", "coa_footnotes")
+    if any(k in fields for k in _P1):  # only when this save touches the text
+        _validate_page1_fit(p.key, {k: fields[k] if k in fields else getattr(p, k) for k in _P1})
     # Task 11: reject an unknown sla_tier_id with a 400. An explicit null
     # (present in `fields` thanks to exclude_unset) is legal — it clears the
     # profile's own tier and falls back to inheriting the group's tier.
@@ -27017,6 +27088,28 @@ def s2s_catalog_service_keys(
     return {"keys": keys, "generated_at": generated_at}
 
 
+class S2SWebsiteAlias(BaseModel):
+    alias: str
+    customer_ids: list[int] = []
+
+
+def _s2s_website_aliases(peptide) -> list[S2SWebsiteAlias]:
+    """Website-offered aliases that are still on the approved list. A
+    malformed customer entry LIMITS the alias (fail closed): an alias meant
+    for one customer must never widen to everyone."""
+    approved = set(peptide.display_aliases or [])
+    out = []
+    for alias, customers in (peptide.website_aliases or {}).items():
+        if alias not in approved or not isinstance(customers, list):
+            continue
+        ids = [c["id"] for c in customers
+               if isinstance(c, dict) and isinstance(c.get("id"), int) and c["id"] > 0]
+        if len(ids) != len(customers):
+            continue
+        out.append(S2SWebsiteAlias(alias=alias, customer_ids=ids))
+    return out
+
+
 class S2SPeptide(BaseModel):
     id: int
     name: str
@@ -27026,6 +27119,9 @@ class S2SPeptide(BaseModel):
     analyte_class: str = "peptide"
     display_aliases: Optional[list[str]] = None
     hplc_aliases: Optional[list[str]] = None
+    # Aliases the website may offer. customer_ids = WordPress user ids the
+    # alias is limited to; empty = every customer.
+    website_aliases: list[S2SWebsiteAlias] = []
 
 
 class S2SPeptideList(BaseModel):
@@ -27053,7 +27149,49 @@ def s2s_peptides(
             is_blend=bool(p.is_blend), active=bool(p.active),
             analyte_class=p.analyte_class or "peptide",
             display_aliases=p.display_aliases, hplc_aliases=p.hplc_aliases,
+            website_aliases=_s2s_website_aliases(p),
         ) for p in rows],
+        generated_at=datetime.utcnow().isoformat() + "Z",
+    )
+
+
+class S2SSampleForm(BaseModel):
+    id: int
+    name: str
+    route: str
+    icon: Optional[str] = None
+    is_default: bool
+    sort_order: int
+    asks_liquid_volume: bool
+
+
+class S2SSampleFormList(BaseModel):
+    forms: list[S2SSampleForm]
+    generated_at: str
+
+
+@app.get("/s2s/sample-forms", response_model=S2SSampleFormList)
+def s2s_sample_forms(
+    db: Session = Depends(get_db),
+    _: None = Depends(require_internal_service_token),
+):
+    """Sample Forms for the website order form (via the Integration Service):
+    the customer picks one, and the chosen id comes back on the registry
+    signal as meta SampleFormId. ACTIVE forms only, unlike /s2s/peptides: a
+    retired form must not be orderable, and what the lab edits in Settings is
+    what the site shows. Ordered sort_order, id. Every field is declared
+    because response_model silently drops undeclared keys."""
+    from models import LimsSampleForm
+    rows = db.execute(
+        select(LimsSampleForm).where(LimsSampleForm.active.is_(True))
+        .order_by(LimsSampleForm.sort_order, LimsSampleForm.id)
+    ).scalars().all()
+    return S2SSampleFormList(
+        forms=[S2SSampleForm(
+            id=f.id, name=f.name, route=f.route, icon=f.icon,
+            is_default=bool(f.is_default), sort_order=f.sort_order,
+            asks_liquid_volume=bool(f.asks_liquid_volume),
+        ) for f in rows],
         generated_at=datetime.utcnow().isoformat() + "Z",
     )
 
@@ -27386,6 +27524,10 @@ class S2SOrderSampleStamp(BaseModel):
     # lims_analyses.retest_carry.apply_retest_spec (filtered demand + carried
     # results + lineage) instead of the plain placeholder seed.
     retest_spec: Optional[dict] = None
+    # Charged amounts (2026-12-07): this sample's order lines summed before
+    # discount codes, and as charged. Absent on stamps from an older IS.
+    subtotal: Optional[float] = None
+    charged_total: Optional[float] = None
 
 
 class S2SOrderCustomer(BaseModel):
@@ -27403,6 +27545,9 @@ class S2SOrderUpsert(BaseModel):
     shipping: Optional[dict] = None
     wp_created_at: Optional[datetime] = None
     wp_paid_at: Optional[datetime] = None
+    # The order's money as the website sent it: subtotal, discount, total,
+    # currency, coupon_codes. Stored as sent, for display.
+    totals: Optional[dict] = None
     samples: list[S2SOrderSampleStamp] = []
     # Priority feature (Task 9, 2026-09-09-sample-priority-design section 6): the
     # WordPress order's priority key. Applied on CREATE only -- a later push
@@ -27469,6 +27614,10 @@ def s2s_upsert_orders(
         row.shipping = o.shipping
         row.wp_created_at = o.wp_created_at
         row.wp_paid_at = o.wp_paid_at
+        # Money is only ever added: a push from an older IS (or a backfill of
+        # an older payload) carries none and must not blank what is stored.
+        if o.totals is not None:
+            row.wp_totals = o.totals
         upserted += 1
         for s in o.samples:
             sample = db.query(LimsSample).filter_by(sample_id=s.senaite_sample_id).first()
@@ -27477,6 +27626,10 @@ def s2s_upsert_orders(
                 continue
             if s.line_item_ids:  # never clear a stamped list with an empty one
                 sample.wc_line_item_ids = list(s.line_item_ids)
+            if s.subtotal is not None:
+                sample.wc_subtotal = s.subtotal
+            if s.charged_total is not None:  # 0.0 is a real amount (a free order)
+                sample.wc_charged_total = s.charged_total
             stamped += 1
     db.commit()
 

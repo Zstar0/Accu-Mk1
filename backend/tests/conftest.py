@@ -25,9 +25,16 @@ if _BACKEND_DIR not in sys.path:
 @pytest.fixture
 def db_session():
     """In-memory SQLite session for unit tests. Mirrors the local `db` fixtures
-    used in test_sub_samples_service.py and test_sub_samples_integration.py."""
+    used in test_sub_samples_service.py and test_sub_samples_integration.py.
+
+    One shared connection, usable from any thread: async routes hand the
+    session to run_in_threadpool (as prod does on Postgres), and SQLite's
+    default same-thread check would refuse that."""
+    from sqlalchemy.pool import StaticPool
+
     from database import Base
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool,
+                           connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine)
     s = Session()

@@ -8,10 +8,14 @@ Spec: docs/superpowers/specs/2026-08-26-coa-legacy-rows-mk1-source-design.md
 """
 import logging
 
+from sqlalchemy import select
+
+from catalog.hplc_keys import LEGACY_HPLC_KEY, NATIVE_HPLC_KEY
 from coa.legacy_rows import build_legacy_rows
-from coa.native_sections import build_native_sections
+from coa.native_sections import _section_footnotes, build_native_sections
 from coa.sample_meta import build_sample_meta
 from coa.source_setting import coa_generation_source
+from coa.text_macros import resolve
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +29,45 @@ def _legacy_block(db, parent, sections: list | None = None) -> dict:
     return block
 
 
+def _page1_notes(db, parent) -> dict | None:
+    """The HPLC profile's COA text, for COABuilder's page-1 panel.
+
+    The HPLC profile rides page 1, so build_native_sections skips it and its
+    basis note, method, prep and footnotes never reached the certificate.
+    Read from the profile the sample was ordered on (catalog_snapshot), the
+    native key first. None when the sample has no HPLC profile or the profile
+    has no text: the key then stays off the wire and page 1 is unchanged.
+    """
+    from models import AnalysisProfile
+
+    snap = getattr(parent, "catalog_snapshot", None)
+    snap = snap if isinstance(snap, dict) else {}
+    keys = {p.get("key") for p in (snap.get("profiles") or []) if isinstance(p, dict)}
+    key = next((k for k in (NATIVE_HPLC_KEY, LEGACY_HPLC_KEY) if k in keys), None)
+    if key is None:
+        return None
+    prof = db.execute(
+        select(AnalysisProfile).where(AnalysisProfile.key == key)
+    ).scalar_one_or_none()
+    if prof is None:
+        return None
+    notes = {
+        # Macros resolve against no values, as the footnotes below do: page 1
+        # has no row to fill {lod} from, so it never prints as typed.
+        "basis_note": (resolve(prof.coa_basis_note, {}) or "").strip() or None,
+        "method_text": (resolve(prof.coa_method_text, {}) or "").strip() or None,
+        "prep_text": (resolve(prof.coa_prep_text, {}) or "").strip() or None,
+        "footnotes": _section_footnotes(prof.coa_footnotes, {}),
+    }
+    return notes if any(notes.values()) else None
+
+
+def _add_page1_notes(db, parent, doc: dict) -> None:
+    notes = _page1_notes(db, parent)
+    if notes:
+        doc["page1_notes"] = notes
+
+
 def build_coa_wire_document(db, parent) -> dict:
     """The document COABuilder receives as `native_sections`.
 
@@ -35,6 +78,7 @@ def build_coa_wire_document(db, parent) -> dict:
     if coa_generation_source(db) == "mk1":
         doc["legacy_rows"] = _legacy_block(db, parent, doc["sections"])
         doc["sample_meta"] = build_sample_meta(db, parent)
+        _add_page1_notes(db, parent, doc)
     return doc
 
 
@@ -58,6 +102,7 @@ def build_vial_wire_document(db, parent, vial=None, vial_parent_ids=None):
         doc = {"sample_id": parent.sample_id, "ordered_profiles": [], "sections": []}
     doc["legacy_rows"] = _legacy_block(db, parent)
     doc["sample_meta"] = build_sample_meta(db, parent, vial=vial)
+    _add_page1_notes(db, parent, doc)
     return doc
 
 

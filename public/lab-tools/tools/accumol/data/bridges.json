@@ -1,0 +1,17 @@
+[
+  { "type": "disulfide", "label": "disulfide bridge", "delta": "H-2",
+    "sideA": "S%91", "sideB": "S%91",
+    "aliases": ["disulphide", "cystine", "S-S"],
+    "note": "sideA/sideB replace the Cys template's 'S{sc}' (the side strings include the S atom). %91 is a placeholder ring-closure number renumbered per bridge.",
+    "source": "handoff §4.4 (-H2, -2.01565 vs two free-thiol Cys); IUPAC 3AA-17.2, 3AA-19.5.2 (bridge drawn as a line, never Cys-Cys)" },
+  { "type": "thioacetal", "label": "S,S′-methylene thioacetal bridge", "delta": "C",
+    "sideA": "SC%91", "sideB": "S%91",
+    "aliases": ["methylene thioacetal", "methylene"],
+    "note": "sideA/sideB replace the Cys template's 'S{sc}' (S-CH2-S). %91 is a placeholder ring-closure number renumbered per bridge.",
+    "source": "handoff §4.4 (+CH2 -H2 = +C, +12.00000); handoff §2 (single-line annotation form)" },
+  { "type": "lanthionine", "label": "lanthionine (thioether) bridge", "delta": "H-2S-1",
+    "sideA": "%91", "sideB": "S%91", "sideA_replace": ["S{sc}", "%91"],
+    "aliases": ["thioether", "lanthionine bridge"],
+    "note": "Residue A loses its S: its Cys template's 'S{sc}' becomes '%91' (sideA_replace), so its Cβ bonds to residue B's S. sideB replaces B's 'S{sc}'. %91 is a placeholder ring-closure number renumbered per bridge.",
+    "source": "handoff §4.4 (-H2S, -33.98772; Cys + Dha equivalent); IUPAC 3AA-19.5.2 (heterodetic ring)" }
+]

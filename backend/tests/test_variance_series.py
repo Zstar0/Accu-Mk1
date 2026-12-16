@@ -552,3 +552,17 @@ def test_native_blend_analyte_series_keyed_per_slot(native_blend_world, db):
 def test_native_single_analyte_series_uses_single_keys(native_world, db):
     out = build_variance_analyte_series(db, native_world)
     assert set(out) == {"HPLC-PUR", "PEPT-Total"}
+
+
+def test_native_series_follows_a_peptide_rename(native_world, db):
+    """Rows stamped before a catalog rename ("MTP 131" -> "SS-31", 2026-12-15)
+    keep their old title, but slot_wires (the name COABuilder looks the series
+    up under) is the live peptide name. The series must use the same name."""
+    from coa.hplc_shim import slot_wires
+    db.execute(select(Peptide)).scalar_one().name = "Renamed"
+    db.flush()
+    slot_name = slot_wires(db, native_world)[0].display_name
+    assert slot_name == "Renamed"
+    assert len(build_variance_replicates(db, native_world)[slot_name]) == 3
+    sub = db.execute(select(LimsSubSample).where(LimsSubSample.vial_sequence == 2)).scalar_one()
+    assert set(build_vial_figures(db, sub)) == {slot_name}

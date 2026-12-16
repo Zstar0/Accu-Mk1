@@ -87,6 +87,7 @@ NOT_BEARER = frozenset({
     ("POST", "/s2s/lims-samples/{sample_id}/services"),  # X-Service-Token, IS bridge
     ("POST", "/s2s/orders/upsert"),  # X-Service-Token, IS bridge
     ("GET", "/s2s/peptides"),  # X-Service-Token, IS bridge
+    ("GET", "/s2s/sample-forms"),  # X-Service-Token, IS bridge
     ("GET", "/s2s/samples/{sample_id}/attachments/{attachment_id}"),  # X-Service-Token, IS bridge
     ("GET", "/samples/{sample_id}/coa-sections"),  # X-Service-Token, COA Builder
     ("GET", "/samples/{sample_id}/variance-payload"),  # X-Service-Token, COA Builder

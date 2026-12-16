@@ -873,6 +873,9 @@ class Peptide(Base):
     prep_vial_count: Mapped[int] = mapped_column(Integer, default=1)
     hplc_aliases: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # ["TB17-23", "TB4"] — alternate names used in HPLC filenames
     display_aliases: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # ["Mounjaro", "GLP/GIP"] — approved customer-facing aliases for COA display
+    # Display aliases the website order form offers: {alias: [{"id": wp_user_id, "label": str}]}.
+    # Key present = offered; empty list = every customer; a non-empty list = those customers only.
+    website_aliases: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     iu_per_mg: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)  # COA quantity display factor, HGH 3.0 (coa/iu_display.py)
     iu_from: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # Samples ordered from here on print IU; locked once set
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
@@ -1427,6 +1430,14 @@ class LimsSample(Base):
     sample_form_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("lims_sample_forms.id"), nullable=True
     )
+    # Liquid quantity in mL the customer declared on the website order form.
+    # Written at signal create only (sample_forms.service.apply_ordered_form).
+    liquid_volume_ml: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3), nullable=True)
+    # What this sample's website order lines came to (order upsert, 2026-12-07):
+    # before discount codes, and as charged. NULL on orders from before then.
+    # Display only; nothing in the lab workflow reads these.
+    wc_subtotal: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
+    wc_charged_total: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
     external_lims_system: Mapped[Optional[str]] = mapped_column(String(50), default="senaite")
     client_id: Mapped[Optional[str]] = mapped_column(String(100))
     client_uid: Mapped[Optional[str]] = mapped_column(String(100))
@@ -1593,6 +1604,11 @@ class LimsOrder(Base):
     )
     wp_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     wp_paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The order's money as the website sent it (2026-12-07): subtotal, discount,
+    # total, currency, coupon_codes. A snapshot; a later refund is not reflected.
+    wp_totals: Mapped[Optional[dict]] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -2113,6 +2129,9 @@ class LimsSampleForm(Base):
     # A key into the frontend icon set (sample_forms.routes.FormIcon); NULL
     # draws the generic icon. No CHECK, so a new icon is a code-only change.
     icon: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    # The website order form asks the customer for a liquid quantity (mL).
+    asks_liquid_volume: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
