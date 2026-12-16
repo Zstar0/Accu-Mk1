@@ -135,3 +135,24 @@ def test_native_blend_results_do_not_collide(db):
     assert out["ANALYTE-1-PUR"]["value"] == "98"
     assert out["ANALYTE-2-PUR"]["value"] == "96"
     assert "HPLC-PURITY" not in out
+
+
+@pytest.mark.parametrize("value, conforms", [("MTP 131", True), ("Does_Not_Conform", False)])
+def test_legacy_identity_survives_a_peptide_rename(db, value, conforms):
+    """A legacy row stores the peptide NAME it was written with. After the
+    peptide is renamed the screen must still agree with the COA, which accepts
+    the service's own names too (coa.identity_verdict)."""
+    pep = Peptide(name="SS-31", abbreviation="SS-31", active=True)
+    parent = LimsSample(sample_id="P-1611", external_lims_uid="uid-p1611")
+    db.add_all([pep, parent]); db.flush()
+    svc = AnalysisService(title="MTP 131 - Identity (HPLC)", keyword="ID_MTP-131",
+                          peptide_name="MTP 131", peptide_id=pep.id, origin="senaite")
+    sub = LimsSubSample(parent_sample_pk=parent.id, sample_id="P-1611-S01",
+                        external_lims_uid="mk1://p1611v1", vial_sequence=1)
+    db.add_all([svc, sub]); db.flush()
+    db.add(LimsAnalysis(lims_sub_sample_pk=sub.id, analysis_service_id=svc.id,
+                        keyword="ID_MTP-131", title="MTP 131 - Identity (HPLC)",
+                        result_value=value, review_state="to_be_verified"))
+    db.flush()
+    out = _fetch_mk1_results_for_host(db, host_kind="sub_sample", host_pk=sub.id)
+    assert out["ID_MTP-131"]["conforms"] is conforms
