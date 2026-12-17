@@ -20,7 +20,9 @@ import {
   type PcrSort,
   type PcrSortKey,
 } from '@/lib/pcr-plate'
+import { idKey, type PcrStanding } from '@/lib/pcr-results'
 import type { PcrRunDoc } from '@/lib/pcr-worksheet'
+import { VerdictPill } from './PcrResultsPlate'
 
 const TH =
   'sticky top-0 z-[2] bg-muted/60 px-2 pb-[7px] pt-2 text-left align-bottom text-[9.5px] font-semibold uppercase tracking-[0.09em] text-muted-foreground whitespace-nowrap border-b'
@@ -63,6 +65,7 @@ export function PcrSampleList({
   onSort,
   onRemove,
   onUpdateItem,
+  results,
 }: {
   doc: PcrRunDoc
   items: WorksheetItemRow[]
@@ -78,8 +81,12 @@ export function PcrSampleList({
   onSort?: (next: PcrSort) => void
   onRemove: (itemId: number) => void
   onUpdateItem: (itemId: number, data: WorksheetItemPatch) => void
+  /** PCR results by sample; the Result column shows once there is one. */
+  results?: PcrStanding
 }) {
   const L = doc.layout
+  const resultOf = (id: string) => results?.get(idKey(id))?.at(-1)
+  const hasResults = items.some(it => resultOf(it.sample_id))
   const byId = new Map(items.map(it => [it.id, it]))
   const groups = doc.sortByOrder
     ? orderGroups(L.plates).filter(g => g.order || g.isControl)
@@ -201,6 +208,7 @@ export function PcrSampleList({
                 onSort={onSort}
               />
               <th className={TH}>Wells</th>
+              {hasResults && <th className={TH}>Result</th>}
               <th className={`${TH} text-center`}>Flag</th>
               <th className={TH} />
             </tr>
@@ -210,6 +218,7 @@ export function PcrSampleList({
               const s = row.sample
               const item = s ? byId.get(s.itemId) : undefined
               const a = s?.assessment
+              const result = s ? resultOf(s.id) : undefined
               const tint = row.isControl
                 ? 'bg-[#d9d9d9]/60 dark:bg-zinc-700/60 font-semibold'
                 : doc.sortByOrder && row.group % 2 === 1
@@ -354,6 +363,18 @@ export function PcrSampleList({
                       </span>
                     )}
                   </td>
+                  {hasResults && (
+                    <td className={TD}>
+                      {result?.row.verdict && (
+                        <VerdictPill
+                          verdict={result.row.verdict}
+                          title={[result.row.reason, result.plate.key]
+                            .filter(Boolean)
+                            .join('\n')}
+                        />
+                      )}
+                    </td>
+                  )}
                   <td className={`${TD} text-center`}>
                     {item && <FlagCell item={item} />}
                   </td>

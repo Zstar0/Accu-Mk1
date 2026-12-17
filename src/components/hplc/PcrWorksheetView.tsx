@@ -28,11 +28,13 @@ import { displayName, shortName } from '@/lib/user-display'
 import { worksheetNotesText } from '@/lib/worksheet-notes'
 import { worksheetItemSlaSubjects } from '@/lib/worksheet-sla-subjects'
 import { useLabCalendar } from '@/hooks/use-lab-calendar'
+import { usePcrResults } from '@/hooks/use-pcr-results'
 import { useSlaForSubjects } from '@/services/sla-subjects'
 import { EntityFlagButton } from '@/components/flags/EntityFlagButton'
 import { useRegisterActiveFlagEntity } from '@/components/flags/use-active-flag-entity'
 import { PcrCalculations } from './PcrCalculations'
 import { PcrPlateMap } from './PcrPlateMap'
+import { PcrResults } from './PcrResults'
 import { PcrSampleList } from './PcrSampleList'
 import { PcrWorksheetActions } from './PcrWorksheetActions'
 import { WorksheetNoteLog } from './WorksheetNoteLog'
@@ -107,6 +109,7 @@ export function PcrWorksheetView({
       isCompleted ? (worksheet.completed_at ?? null) : null
     )
   )
+  const results = usePcrResults(worksheet.id, pcrItems.length)
   const analyst = users.find(u => u.id === worksheet.assigned_analyst)
   const analystName = analyst
     ? displayName(analyst)
@@ -425,6 +428,7 @@ export function PcrWorksheetView({
           onRemove={onRemove}
           users={users}
           onUpdateItem={onUpdateItem}
+          results={results.standing}
         />
         <div className="min-w-0 space-y-4">
           {L.plates.map(pl => (
@@ -460,6 +464,14 @@ export function PcrWorksheetView({
           ))}
         </div>
       </div>
+
+      <PcrResults
+        store={results}
+        layout={L}
+        sampleIds={pcrItems.map(it => it.sample_id)}
+        runDate={doc.meta.date}
+        isCompleted={isCompleted}
+      />
 
       <section>
         <h3 className="pb-2 text-[9.5px] font-semibold uppercase tracking-[0.13em] text-muted-foreground">

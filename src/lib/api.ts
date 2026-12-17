@@ -2,6 +2,7 @@
  * API client for communicating with the FastAPI backend.
  */
 
+import type { PcrCutoffs, PcrPlatePayload } from '@/lib/pcr-results'
 import { getApiBaseUrl } from './config'
 import { getAuthToken } from '@/store/auth-store'
 import type { EffectivePriority } from '@/lib/api-priorities'
@@ -6803,6 +6804,96 @@ export async function unfreezeWorksheetWells(
   if (!response.ok) throw new Error(`Unfreeze wells failed: ${response.status}`)
   return response.json()
 }
+
+/** One applied plate of PCR results as the server holds it. `plate` is a
+ *  PcrReadPlate with its cutoffs (src/lib/pcr-results.ts). */
+export interface PcrResultPlateRow {
+  id: number
+  worksheet_id: number
+  /** Rises with every change; an update names the one it was made on. */
+  revision: number
+  applied_at: string
+  applied_by: string
+  plate: PcrPlatePayload
+}
+
+export interface PcrResultsResponse {
+  /** This worksheet's plates, and those of other worksheets holding one of
+   *  its samples (a rerun replaces the earlier result wherever it was run). */
+  plates: PcrResultPlateRow[]
+  cutoffs: PcrCutoffs & { setAt?: string; setBy?: string }
+}
+
+/** A refused PCR results request; `status` 409 means the view was out of date. */
+export class PcrResultsError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message)
+  }
+}
+
+async function pcrResultsRequest<T>(
+  path: string,
+  init: RequestInit = {}
+): Promise<T> {
+  const response = await fetch(`${API_BASE_URL()}${path}`, {
+    ...init,
+    headers: getBearerHeaders(init.body ? 'application/json' : undefined),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    // A 422's detail is a list of fields, not a sentence.
+    const reason = typeof body?.detail === 'string' ? body.detail : null
+    throw new PcrResultsError(
+      reason ?? `The server refused this (${response.status}). Nothing was saved.`,
+      response.status
+    )
+  }
+  return response.json()
+}
+
+export const getPcrResults = (worksheetId: number) =>
+  pcrResultsRequest<PcrResultsResponse>(
+    `/worksheets/${worksheetId}/pcr-results`
+  )
+
+export const addPcrResultPlate = (
+  worksheetId: number,
+  plate: PcrPlatePayload
+) =>
+  pcrResultsRequest<PcrResultPlateRow>(
+    `/worksheets/${worksheetId}/pcr-results`,
+    { method: 'POST', body: JSON.stringify(plate) }
+  )
+
+export const updatePcrResultPlate = (
+  worksheetId: number,
+  plateId: number,
+  plate: PcrPlatePayload,
+  revision: number
+) =>
+  pcrResultsRequest<PcrResultPlateRow>(
+    `/worksheets/${worksheetId}/pcr-results/${plateId}`,
+    { method: 'PUT', body: JSON.stringify({ plate, revision }) }
+  )
+
+export const removePcrResultPlate = (
+  worksheetId: number,
+  plateId: number,
+  revision: number
+) =>
+  pcrResultsRequest<{ status: string }>(
+    `/worksheets/${worksheetId}/pcr-results/${plateId}?revision=${revision}`,
+    { method: 'DELETE' }
+  )
+
+export const setPcrCutoffs = (cutoffs: PcrCutoffs) =>
+  pcrResultsRequest<PcrResultsResponse['cutoffs']>('/pcr-results/cutoffs', {
+    method: 'PUT',
+    body: JSON.stringify(cutoffs),
+  })
 
 export async function updateWorksheetItem(
   worksheetId: number,
