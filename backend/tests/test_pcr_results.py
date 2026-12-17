@@ -118,6 +118,26 @@ def test_a_hand_change_is_stamped_by_the_server_and_logged(client, db):
     assert logs[1].details["wells"][0]["to"]["hand"]["ct"] == 30.5
 
 
+def test_a_hand_change_copied_to_another_well_gets_its_own_name(client, db):
+    ws = worksheet(db, "P-1-S01")
+    p = plate("P-1-S01")
+    p["samples"][0]["bac"].append({"ct": 33.0, "ipc": 28, "pos": "B6"})
+    made = apply(client, ws, p)
+    url = f"/worksheets/{ws}/pcr-results/{made['id']}"
+    p = copy.deepcopy(made["plate"])
+    p["samples"][0]["bac"][0]["hand"] = {"call": "ND"}
+    one = client.put(url, json={"plate": p, "revision": 1}).json()["plate"]
+    ana = one["samples"][0]["bac"][0]["hand"]
+
+    act_as(2)
+    p = copy.deepcopy(one)
+    # copied onto the second well, and the wells listed the other way round
+    p["samples"][0]["bac"][1]["hand"] = dict(ana)
+    p["samples"][0]["bac"].reverse()
+    two = client.put(url, json={"plate": p, "revision": 2}).json()["plate"]["samples"][0]["bac"]
+    assert [(w["pos"], w["hand"]["by"]) for w in two] == [("B6", "Bo Two"), ("A6", "Ana One")]
+
+
 def test_a_stale_view_cannot_overwrite_or_remove(client, db):
     ws = worksheet(db, "P-1-S01")
     made = apply(client, ws, plate("P-1-S01"))
@@ -185,6 +205,7 @@ def test_a_completed_worksheet_is_read_only(client, db):
     lambda p: p["cutoffs"].update(targetCt=0),
     lambda p: p["experiment"].update(created="yesterday"),
     lambda p: p.pop("controls"),
+    lambda p: p["samples"].append(entry(" p-1-s01 ")),
 ])
 def test_a_malformed_plate_is_refused(client, db, spoil):
     ws = worksheet(db, "P-1-S01")
@@ -206,3 +227,9 @@ def test_cutoffs_default_to_37_and_a_new_setting_is_stamped_and_logged(client, d
     assert body["plates"] == [made]  # an applied plate keeps its own
     assert db.query(AuditLog).filter_by(operation="pcr_cutoffs_set").count() == 2
     assert client.put("/pcr-results/cutoffs", json={"targetCt": 51, "ipcCt": 37}).status_code == 422
+    # the general settings route would skip the check, the stamp and the log
+    act_as(1)
+    r = client.put("/settings/pcr_result_cutoffs", json={"value": '{"targetCt": 1}'})
+    assert r.status_code == 400
+    assert client.delete("/settings/pcr_result_cutoffs").status_code == 400
+    assert client.get(url).json()["cutoffs"]["targetCt"] == 36

@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Annotated, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -38,6 +38,11 @@ Ct = Optional[Union[CtNumber, Literal["Undetermined"]]]
 Cutoff = Annotated[float, Field(gt=0, le=50, allow_inf_nan=False)]
 
 
+def _id_key(sample_id: str) -> str:
+    """Two IDs are the same sample whatever the case or spaces (idKey on the screen)."""
+    return sample_id.strip().upper()
+
+
 class _Strict(BaseModel):
     # An undeclared key is refused, never dropped: a field the screen adds later
     # must be added here too, or it would vanish without a word.
@@ -55,7 +60,7 @@ class Hand(_Strict):
 class Well(_Strict):
     ct: Ct
     ipc: Ct
-    pos: Text = ""
+    pos: Text
     hand: Optional[Hand] = None
 
 
@@ -104,6 +109,13 @@ class Plate(_Strict):
     samples: Entries
     byHand: Optional[bool] = None
     cutoffs: Cutoffs
+
+    @model_validator(mode="after")
+    def _one_row_per_sample(self):
+        for rows in (self.controls, self.samples):
+            if len({_id_key(e.id) for e in rows}) != len(rows):
+                raise ValueError("a sample is listed twice")
+        return self
 
 
 class PlateUpdate(_Strict):
@@ -154,23 +166,36 @@ def _wells(data: dict):
         for e in data[group]:
             for target in ("bac", "fun"):
                 for i, well in enumerate(e[target]):
-                    yield (group, e["id"].strip().upper(), target), i, well
+                    yield (group, _id_key(e["id"]), target), i, well
 
 
 def _stamp_hand(new: dict, old: Optional[dict], who: str) -> None:
-    """Who and when belong to the server. A hand change is kept as stamped only
-    when that very change, stamp included, is already on file for the same
-    sample and target; anything else is stamped now."""
-    known: dict[tuple, list] = {}
-    if old:
-        for key, _, well in _wells(old):
-            if well.get("hand"):
-                known.setdefault(key, []).append(well["hand"])
+    """Who and when belong to the server. A hand change keeps its stamp only when
+    that very change, stamp included, is on file for the same well; anything else
+    is stamped now, so a change copied to another well never keeps the first
+    one's name. The same well, as wellsCarried on the screen has it: a sample's
+    only well for that target, else the one at that position (a re-export can
+    list the wells in another order)."""
+    was = _by_target(old) if old else {}
     now = _now()
-    for key, _, well in _wells(new):
-        hand = well.get("hand")
-        if hand and hand not in known.get(key, []):
-            well["hand"] = {**hand, "at": now, "by": who}
+    for key, wells in _by_target(new).items():
+        before = was.get(key, [])
+        single = len(wells) == len(before) == 1
+        for i, well in enumerate(wells):
+            hand = well.get("hand")
+            if not hand:
+                continue
+            same = next((o for j, o in enumerate(before) if single or
+                         (o["pos"] == well["pos"] and (well["pos"] or i == j))), None)
+            if same is None or same.get("hand") != hand:
+                well["hand"] = {**hand, "at": now, "by": who}
+
+
+def _by_target(data: dict) -> dict[tuple, list]:
+    out: dict[tuple, list] = {}
+    for key, _, well in _wells(data):
+        out.setdefault(key, []).append(well)
+    return out
 
 
 def _changes(old: dict, new: dict) -> dict:
@@ -221,8 +246,8 @@ def _cutoffs(db: Session) -> dict:
         return dict(DEFAULT_CUTOFFS)
     try:
         saved = json.loads(setting.value)
-        Cutoffs(targetCt=saved["targetCt"], ipcCt=saved["ipcCt"])
-        return saved
+        return {**Cutoffs(targetCt=saved["targetCt"], ipcCt=saved["ipcCt"]).model_dump(),
+                "setAt": str(saved["setAt"]), "setBy": str(saved["setBy"])}
     except (ValueError, TypeError, KeyError):  # pydantic's error is a ValueError
         return dict(DEFAULT_CUTOFFS)
 

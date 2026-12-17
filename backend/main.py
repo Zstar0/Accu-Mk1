@@ -124,7 +124,7 @@ from boxes.service import box_label_code
 from packaging_photos.routes import router as packaging_photos_router
 from capture_tokens.routes import router as capture_tokens_router
 from flags.routes import router as flags_router
-from pcr_results import router as pcr_results_router
+from pcr_results import CUTOFFS_KEY as PCR_CUTOFFS_KEY, router as pcr_results_router
 from ui_settings.routes import router as ui_settings_router
 from slack_notify.routes import router as slack_prefs_router
 from slack_notify.interactions import router as slack_interactions_router
@@ -2058,6 +2058,9 @@ async def update_setting(
     current_user=Depends(get_current_user),
 ):
     """Create or update a setting by key. Admin-only keys require an admin caller."""
+    if key == PCR_CUTOFFS_KEY:
+        # Checked, stamped and logged by its own route; this one does none of that.
+        raise HTTPException(status_code=400, detail="use PUT /pcr-results/cutoffs")
     if key in ADMIN_ONLY_SETTING_KEYS and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="admin only")
     stmt = select(Settings).where(Settings.key == key)
@@ -2079,6 +2082,9 @@ async def update_setting(
 @app.delete("/settings/{key}")
 async def delete_setting(key: str, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     """Delete a setting by key. Admin-only keys require an admin caller."""
+    if key == PCR_CUTOFFS_KEY:
+        # Checked, stamped and logged by its own route; this one does none of that.
+        raise HTTPException(status_code=400, detail="use PUT /pcr-results/cutoffs")
     if key in ADMIN_ONLY_SETTING_KEYS and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="admin only")
     stmt = select(Settings).where(Settings.key == key)
