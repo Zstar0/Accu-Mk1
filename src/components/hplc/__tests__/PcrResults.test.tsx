@@ -216,6 +216,40 @@ describe('PcrResults', () => {
     )
   })
 
+  it('a change waiting behind a refused one is made on the reloaded results', async () => {
+    server.plates = [row(1, plateOf([NPC, OK(A), OK(B)]))]
+    await open()
+    await screen.findByLabelText(/P-0001-S01 bacterial Ct/)
+    server.plates = [row(1, plateOf([NPC, OK(A), OK(B)]), { revision: 5 })]
+    type(`${A} bacterial Ct (well B6)`, '30')
+    type(`${B} bacterial Ct (well C6)`, '31')
+    await waitFor(() => expect(server.plates[0]?.revision).toBe(6))
+    const [a, b] = server.plates[0]?.plate.samples ?? []
+    expect([a?.bac[0]?.hand, b?.bac[0]?.hand?.ct]).toEqual([undefined, 31])
+  })
+
+  it('the CSV waits for what was just typed', async () => {
+    server.plates = [row(1, plateOf([NPC, OK(A)]))]
+    await open()
+    await screen.findByLabelText(/P-0001-S01 bacterial Ct/)
+    const save = vi.mocked(api.updatePcrResultPlate)
+    const now = save.getMockImplementation()
+    let release: () => void = () => undefined
+    const held = new Promise<void>(resolve => (release = resolve))
+    save.mockImplementation(async (...args) => {
+      await held
+      if (!now) throw new Error('no server')
+      return now(...args)
+    })
+    type(`${A} bacterial Ct (well B6)`, '30')
+    const saving = await screen.findByRole('button', { name: 'Saving…' })
+    expect(saving).toHaveProperty('disabled', true)
+    release()
+    const csv = await screen.findByRole('button', { name: 'Results CSV' })
+    expect(csv).toHaveProperty('disabled', false)
+    expect(lineOf(A).getByText('Fail')).toBeTruthy()
+  })
+
   it('something that is not a Ct is refused and put back', async () => {
     server.plates = [row(1, plateOf([NPC, OK(A)]))]
     await open()
@@ -248,7 +282,11 @@ describe('PcrResults', () => {
   it('the same export dropped again has nothing to apply; a corrected one keeps hand changes', async () => {
     const plate = plateOf([NPC, FAIL(A), OK(B)])
     const well = plate.samples[0]?.bac[0]
-    if (well) well.hand = { call: 'ND', at: 'T', by: 'Ana One' }
+    if (well)
+      well.hand = {
+        call: 'ND',
+        stamps: { call: { at: 'T', by: 'Ana One' } },
+      }
     server.plates = [row(1, plate)]
     await open()
     drop([NPC, FAIL(A), OK(B)])
@@ -260,7 +298,7 @@ describe('PcrResults', () => {
     expect(server.plates.length).toBe(1)
     expect(server.plates[0]?.plate.samples[0]?.bac[0]).toMatchObject({
       ct: 30.5,
-      hand: { call: 'ND', by: 'Ana One' },
+      hand: { call: 'ND', stamps: { call: { by: 'Ana One' } } },
     })
   })
 

@@ -229,6 +229,12 @@ function TargetCells({
     else await set(index, field, value)
   }
   const hands = wells.flatMap(w => (w.hand ? [w.hand] : []))
+  const stamps = hands.flatMap(h =>
+    (['ct', 'ipc', 'call'] as const).flatMap(field => {
+      const s = h[field] === undefined ? undefined : h.stamps?.[field]
+      return s ? [{ ...s, field }] : []
+    })
+  )
   const fileWells = wells.filter(w => w.ct !== null)
   return (
     <>
@@ -290,15 +296,16 @@ function TargetCells({
           <div className={`${WHY} max-w-[15rem] whitespace-normal`}>
             <span
               className="font-semibold text-amber-700 dark:text-amber-300"
-              title={hands
+              title={stamps
                 .map(
-                  h => `${h.by ?? ''}, ${new Date(h.at ?? '').toLocaleString()}`
+                  s =>
+                    `${s.field === 'ct' ? 'Ct' : s.field === 'ipc' ? 'IPC Ct' : 'Call'}: ${s.by}, ${new Date(s.at).toLocaleString()}`
                 )
                 .join('\n')}
             >
               by hand
             </span>{' '}
-            {[...new Set(hands.map(h => h.by))].join(', ')}
+            {[...new Set(stamps.map(s => s.by))].join(', ')}
             {view.fileCall &&
               `; file reads ${CALL_TEXT[view.fileCall]}, Ct ${fileWells.map(w => fmtCt(w.ct)).join('; ')}, IPC ${fileWells.map(w => fmtCt(w.ipc)).join('; ')}`}{' '}
             {!readOnly && (

@@ -24,13 +24,12 @@ export type PcrVerdict = 'pass' | 'fail' | 'invalid' | 'nocontrol'
 export const PCR_TARGETS: readonly PcrTarget[] = ['bac', 'fun']
 
 /** A change made by hand. It sits beside the file's reading, never over it.
- *  The server stamps who and when. */
+ *  The server stamps who and when, each field on its own. */
 export interface PcrHand {
   ct?: Ct
   ipc?: Ct
   call?: PcrCall
-  at?: string
-  by?: string
+  stamps?: Partial<Record<'ct' | 'ipc' | 'call', { at: string; by: string }>>
 }
 export interface PcrWell {
   ct: Ct

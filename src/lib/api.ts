@@ -6560,7 +6560,14 @@ export async function deleteWorksheet(worksheetId: number): Promise<void> {
     method: 'DELETE',
     headers: getBearerHeaders(),
   })
-  if (!response.ok) throw new Error(`Delete worksheet failed: ${response.status}`)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(
+      typeof body?.detail === 'string'
+        ? body.detail
+        : `Delete worksheet failed: ${response.status}`
+    )
+  }
 }
 
 /** PUT body for a worksheet. Omitted = untouched. The endo run fields (spec

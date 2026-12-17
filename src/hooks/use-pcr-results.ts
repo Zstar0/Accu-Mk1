@@ -108,16 +108,24 @@ export function usePcrResults(worksheetId: number, sampleCount: number) {
     if (!row) throw new Error('These results are no longer on the worksheet.')
     return storedPlate(row, worksheetId)
   }
+  /** Read again, dropping any read still on its way: one sent before a save
+   *  landed would put the older results back on the screen. */
+  const refresh = () => queryClient.invalidateQueries({ queryKey: prefix })
   const shared = {
     scope: { id: `pcr-results-${worksheetId}` },
-    onError: () => void queryClient.invalidateQueries({ queryKey: prefix }),
+    // Returned, so it is awaited: the next change in line is then made on what
+    // the server holds, not refused as well for the same out-of-date copy.
+    onError: () => refresh(),
   }
 
   const add = useMutation({
     ...shared,
     mutationFn: (plate: PcrPlateResult) =>
       addPcrResultPlate(worksheetId, payloadOf(plate)),
-    onSuccess: putRow,
+    onSuccess: row => {
+      putRow(row)
+      void refresh()
+    },
   })
   const change = useMutation({
     ...shared,
@@ -135,7 +143,9 @@ export function usePcrResults(worksheetId: number, sampleCount: number) {
       return updatePcrResultPlate(worksheetId, plateId, next, was.revision)
     },
     onSuccess: row => {
-      if (row) putRow(row)
+      if (!row) return
+      putRow(row)
+      void refresh()
     },
   })
   const remove = useMutation({
@@ -148,13 +158,18 @@ export function usePcrResults(worksheetId: number, sampleCount: number) {
       )
       return plateId
     },
-    onSuccess: id =>
-      write(old => ({ ...old, plates: old.plates.filter(p => p.id !== id) })),
+    onSuccess: id => {
+      write(old => ({ ...old, plates: old.plates.filter(p => p.id !== id) }))
+      void refresh()
+    },
   })
   const saveCutoffs = useMutation({
     ...shared,
     mutationFn: (cutoffs: PcrCutoffs) => setPcrCutoffs(cutoffs),
-    onSuccess: cutoffs => write(old => ({ ...old, cutoffs })),
+    onSuccess: cutoffs => {
+      write(old => ({ ...old, cutoffs }))
+      void refresh()
+    },
   })
 
   const plates = (query.data?.plates ?? []).map(r =>
@@ -162,6 +177,8 @@ export function usePcrResults(worksheetId: number, sampleCount: number) {
   )
   return {
     ready: query.data !== undefined,
+    /** A change is being saved or is waiting its turn. */
+    saving: add.isPending || change.isPending || remove.isPending,
     isError: query.isError,
     plates,
     standing: standingResults(plates),

@@ -244,6 +244,8 @@ export function PcrResults({
                 size="sm"
                 variant="outline"
                 className="h-7 px-2 text-xs"
+                // Not until what was just typed is saved, or the file lacks it.
+                disabled={store.saving}
                 onClick={() =>
                   downloadTextFile(
                     `results-${shown.key}.csv`.replace(/[^\w.-]+/g, '-'),
@@ -252,7 +254,7 @@ export function PcrResults({
                 }
               >
                 <Download className="h-3.5 w-3.5" />
-                Results CSV
+                {store.saving ? 'Saving…' : 'Results CSV'}
               </Button>
               {editable && (
                 <RemoveButton

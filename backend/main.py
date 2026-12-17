@@ -124,7 +124,7 @@ from boxes.service import box_label_code
 from packaging_photos.routes import router as packaging_photos_router
 from capture_tokens.routes import router as capture_tokens_router
 from flags.routes import router as flags_router
-from pcr_results import CUTOFFS_KEY as PCR_CUTOFFS_KEY, router as pcr_results_router
+from pcr_results import CUTOFFS_KEY as PCR_CUTOFFS_KEY, refuse_delete_with_results as refuse_delete_with_pcr_results, router as pcr_results_router
 from ui_settings.routes import router as ui_settings_router
 from slack_notify.routes import router as slack_prefs_router
 from slack_notify.interactions import router as slack_interactions_router
@@ -25786,6 +25786,7 @@ def delete_worksheet(
     ws = _worksheet_for_update(db, worksheet_id)
     if not ws:
         raise HTTPException(404, "Worksheet not found")
+    refuse_delete_with_pcr_results(db, worksheet_id)
 
     # Analyst-from-worksheet: deleting a worksheet returns analyses to the
     # inbox — clear their stamps, like per-item removal.

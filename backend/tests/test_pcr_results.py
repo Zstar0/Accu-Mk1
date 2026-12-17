@@ -98,30 +98,34 @@ def test_a_hand_change_is_stamped_by_the_server_and_logged(client, db):
     url = f"/worksheets/{ws}/pcr-results/{made['id']}"
 
     p = copy.deepcopy(made["plate"])
-    p["samples"][0]["bac"][0]["hand"] = {"call": "D", "at": "1999", "by": "Forged"}
+    p["samples"][0]["bac"][0]["hand"] = {"call": "D", "stamps": {"call": {"at": "1999", "by": "Forged"}}}
     one = client.put(url, json={"plate": p, "revision": 1}).json()
     hand = one["plate"]["samples"][0]["bac"][0]["hand"]
-    assert (hand["call"], hand["by"], one["revision"]) == ("D", "Ana One", 2)
-    assert hand["at"] > "2026"
+    assert (hand["call"], hand["stamps"]["call"]["by"], one["revision"]) == ("D", "Ana One", 2)
+    assert hand["stamps"]["call"]["at"] > "2026"
 
     # another analyst's change leaves the first one's name and time as they were
     act_as(2)
     p = copy.deepcopy(one["plate"])
     p["samples"][1]["fun"][0]["hand"] = {"ct": 30.5}
+    p["samples"][0]["bac"][0]["hand"]["ipc"] = 29.5  # beside Ana's call, on the same well
     two = client.put(url, json={"plate": p, "revision": 2}).json()
-    assert two["plate"]["samples"][0]["bac"][0]["hand"] == hand
-    assert two["plate"]["samples"][1]["fun"][0]["hand"]["by"] == "Bo Two"
+    stamps = two["plate"]["samples"][0]["bac"][0]["hand"]["stamps"]
+    assert stamps["call"] == hand["stamps"]["call"]
+    assert stamps["ipc"]["by"] == "Bo Two"
+    assert two["plate"]["samples"][1]["fun"][0]["hand"]["stamps"]["ct"]["by"] == "Bo Two"
 
     logs = db.query(AuditLog).filter_by(operation="pcr_results_updated").order_by(AuditLog.id).all()
     assert [[(w["sample"], w["target"]) for w in g.details["wells"]] for g in logs] == [
-        [("P-1-S01", "bac")], [("P-2-S01", "fun")]]
-    assert logs[1].details["wells"][0]["to"]["hand"]["ct"] == 30.5
+        [("P-1-S01", "bac")], [("P-1-S01", "bac"), ("P-2-S01", "fun")]]
+    assert logs[1].details["wells"][1]["to"]["hand"]["ct"] == 30.5
 
 
-def test_a_hand_change_copied_to_another_well_gets_its_own_name(client, db):
+@pytest.mark.parametrize("second", ["B6", "A6"])  # A6: a file listing two wells at one position
+def test_a_hand_change_copied_to_another_well_gets_its_own_name(client, db, second):
     ws = worksheet(db, "P-1-S01")
     p = plate("P-1-S01")
-    p["samples"][0]["bac"].append({"ct": 33.0, "ipc": 28, "pos": "B6"})
+    p["samples"][0]["bac"].append({"ct": 33.0, "ipc": 28, "pos": second})
     made = apply(client, ws, p)
     url = f"/worksheets/{ws}/pcr-results/{made['id']}"
     p = copy.deepcopy(made["plate"])
@@ -131,11 +135,12 @@ def test_a_hand_change_copied_to_another_well_gets_its_own_name(client, db):
 
     act_as(2)
     p = copy.deepcopy(one)
-    # copied onto the second well, and the wells listed the other way round
+    # copied onto the second well
     p["samples"][0]["bac"][1]["hand"] = dict(ana)
-    p["samples"][0]["bac"].reverse()
+    if second == "B6":  # and the wells listed the other way round
+        p["samples"][0]["bac"].reverse()
     two = client.put(url, json={"plate": p, "revision": 2}).json()["plate"]["samples"][0]["bac"]
-    assert [(w["pos"], w["hand"]["by"]) for w in two] == [("B6", "Bo Two"), ("A6", "Ana One")]
+    assert {w["ct"]: w["hand"]["stamps"]["call"]["by"] for w in two} == {"Undetermined": "Ana One", 33: "Bo Two"}
 
 
 def test_a_stale_view_cannot_overwrite_or_remove(client, db):
@@ -169,6 +174,15 @@ def test_removed_results_leave_the_list_but_not_the_database(client, db):
     assert (row.removed_by_user_id, row.data["samples"][0]["id"]) == (1, "P-1-S01")
     assert client.put(url, json={"plate": made["plate"], "revision": 1}).status_code == 404
     apply(client, ws, plate("P-1-S01"))  # and it can be applied again
+
+
+def test_a_worksheet_holding_results_is_not_deleted_with_them(client, db):
+    ws = worksheet(db, "P-1-S01")
+    made = apply(client, ws, plate("P-1-S01"))
+    assert client.delete(f"/worksheets/{ws}").status_code == 409
+    assert (len(listed(client, ws)), db.query(WorksheetItem).count()) == (1, 1)
+    client.delete(f"/worksheets/{ws}/pcr-results/{made['id']}", params={"revision": 1})
+    assert client.delete(f"/worksheets/{ws}").status_code == 200
 
 
 def test_a_rerun_on_another_worksheet_is_seen_from_both(client, db):

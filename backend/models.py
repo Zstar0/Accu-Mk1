@@ -1345,7 +1345,8 @@ class PcrResultPlate(Base):
     """One plate of PCR results on a worksheet, as read from a QuantStudio export
     or started by hand (pcr_results.py). `data` keeps the readings, the changes
     made by hand and the cutoffs; calls and verdicts are worked out on the
-    screen and never stored. Removing marks the row, it is never deleted."""
+    screen and never stored. Removing marks the row; only deleting the worksheet deletes
+    it, and that is refused while any plate is still on it."""
     __tablename__ = "pcr_result_plates"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)

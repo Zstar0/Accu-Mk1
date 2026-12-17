@@ -49,12 +49,23 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class Stamp(_Strict):
+    at: Text
+    by: Text
+
+
+class Stamps(_Strict):
+    ct: Optional[Stamp] = None
+    ipc: Optional[Stamp] = None
+    call: Optional[Stamp] = None
+
+
 class Hand(_Strict):
     ct: Ct = None
     ipc: Ct = None
     call: Optional[Literal["ND", "D", "INV"]] = None
-    at: Optional[Text] = None
-    by: Optional[Text] = None
+    # Accepted because the screen sends back what it was given; never believed.
+    stamps: Optional[Stamps] = None
 
 
 class Well(_Strict):
@@ -170,25 +181,33 @@ def _wells(data: dict):
 
 
 def _stamp_hand(new: dict, old: Optional[dict], who: str) -> None:
-    """Who and when belong to the server. A hand change keeps its stamp only when
-    that very change, stamp included, is on file for the same well; anything else
-    is stamped now, so a change copied to another well never keeps the first
-    one's name. The same well, as wellsCarried on the screen has it: a sample's
-    only well for that target, else the one at that position (a re-export can
-    list the wells in another order)."""
+    """Who and when belong to the server, one stamp per field: a Ct typed beside
+    someone else's call leaves the call in their name. A field keeps its stamp
+    when the same value is on file for the same well; anything else is stamped
+    now, whatever the request says. The same well, as wellsCarried on the screen
+    has it: a sample's only well for that target, else the one at that position
+    (a re-export can list the wells in another order)."""
     was = _by_target(old) if old else {}
     now = _now()
     for key, wells in _by_target(new).items():
-        before = was.get(key, [])
+        before = dict(enumerate(was.get(key, [])))
         single = len(wells) == len(before) == 1
         for i, well in enumerate(wells):
-            hand = well.get("hand")
+            # Each well on file answers for one well only, even where a file lists
+            # two at the same position.
+            j = next((j for j, o in before.items() if single or
+                      (o["pos"] == well["pos"] and (well["pos"] or i == j))), None)
+            same = before.pop(j, None)
+            hand = well.pop("hand", None) or {}
+            hand.pop("stamps", None)
             if not hand:
                 continue
-            same = next((o for j, o in enumerate(before) if single or
-                         (o["pos"] == well["pos"] and (well["pos"] or i == j))), None)
-            if same is None or same.get("hand") != hand:
-                well["hand"] = {**hand, "at": now, "by": who}
+            was_hand = (same or {}).get("hand") or {}
+            well["hand"] = {**hand, "stamps": {
+                field: was_hand["stamps"][field]
+                if field in was_hand and was_hand[field] == value
+                else {"at": now, "by": who}
+                for field, value in hand.items()}}
 
 
 def _by_target(data: dict) -> dict[tuple, list]:
@@ -216,6 +235,15 @@ def _changes(old: dict, new: dict) -> dict:
         if a != b:
             out[name] = {"from": a, "to": b}
     return out
+
+
+def refuse_delete_with_results(db: Session, worksheet_id: int) -> None:
+    """Deleting a worksheet would take its results along, and with them what
+    stands for a sample that was rerun on another worksheet."""
+    if db.execute(select(PcrResultPlate.id).where(
+            PcrResultPlate.worksheet_id == worksheet_id,
+            PcrResultPlate.removed_at.is_(None)).limit(1)).first():
+        raise HTTPException(409, "This worksheet holds PCR results. Remove them first, then delete it")
 
 
 def _audit(db: Session, operation: str, row: PcrResultPlate, user_id: int, **details) -> None:
