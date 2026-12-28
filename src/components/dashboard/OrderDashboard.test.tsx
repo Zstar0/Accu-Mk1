@@ -96,18 +96,21 @@ const report = (rows: SlaAtRiskRow[]): SlaAtRiskReport => ({
 })
 
 function setup() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <TooltipProvider>
         <OrderDashboard />
       </TooltipProvider>
     </QueryClientProvider>
   )
+  return client
 }
+
+const kpi = (label: string) =>
+  screen.getByText(label).parentElement as HTMLElement
 
 const card = (title: string) => {
   const el = screen.getByText(title).closest<HTMLElement>('[data-slot="card"]')
@@ -129,7 +132,7 @@ beforeEach(() => {
   ])
   vi.mocked(api.getCustomerCohorts).mockResolvedValue({
     tz: 'America/Los_Angeles',
-    synced_at: null,
+    synced_at: '2026-12-28T00:00:00Z',
     months: [],
     rows: [],
   })
@@ -166,6 +169,62 @@ describe('OrderDashboard', () => {
     ).toBeInTheDocument()
     expect(await screen.findByText('plus 3 partial')).toBeInTheDocument()
     expect(screen.getByText('11')).toBeInTheDocument()
+  })
+
+  it('puts late and at risk under their own labels', async () => {
+    vi.mocked(api.getSlaAtRisk).mockResolvedValue({
+      ...report([]),
+      totals: { late: 5, at_risk: 4, orders: 9, parked: 1 },
+    })
+    setup()
+    await screen.findByText('Nothing is late or at risk')
+    expect(kpi('Late')).toHaveTextContent(/^Late5/)
+    expect(kpi('At risk')).toHaveTextContent(/^At risk4/)
+  })
+
+  it('shows no counts while loading', () => {
+    vi.mocked(api.getSlaAtRisk).mockReturnValue(new Promise(() => undefined))
+    vi.mocked(api.getReadyToPublishSummary).mockReturnValue(
+      new Promise(() => undefined)
+    )
+    setup()
+    for (const label of ['Late', 'At risk', 'Ready to publish'])
+      expect(kpi(label).textContent).not.toMatch(/\d/)
+  })
+
+  it('drops the ready count when a later refresh fails', async () => {
+    const client = setup()
+    await screen.findByText('plus 3 partial')
+    vi.mocked(api.getReadyToPublishSummary).mockRejectedValue(new Error('down'))
+    await client.refetchQueries({ queryKey: ['reports', 'ready-to-publish'] })
+    await vi.waitFor(() =>
+      expect(kpi('Ready to publish')).toHaveTextContent('Unavailable')
+    )
+  })
+
+  it('does not chart zero customers when none were ever synced', async () => {
+    vi.mocked(api.getCustomerCohorts).mockResolvedValue({
+      tz: 'America/Los_Angeles',
+      synced_at: null,
+      months: [],
+      rows: [],
+    })
+    setup()
+    expect(
+      await card('New customers by month').findByText(/Unavailable/)
+    ).toBeInTheDocument()
+  })
+
+  it('opens the extra tests without leaving the page', async () => {
+    vi.mocked(api.getSlaAtRisk).mockResolvedValue(
+      report([risk('P-1', 'WP-1', { waiting_on: ['a', 'b', 'c', 'd', 'e'] })])
+    )
+    useUIStore.setState({ activeSubSection: 'orders' })
+    setup()
+    await userEvent.click(
+      await screen.findByRole('button', { name: '1 more tests' })
+    )
+    expect(useUIStore.getState().activeSubSection).toBe('orders')
   })
 
   it('groups a multi-sample order and keeps a one-sample order on one row', async () => {

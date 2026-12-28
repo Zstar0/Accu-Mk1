@@ -137,4 +137,5 @@ def test_extras_loader_reads_direct_and_linked_open_flags(db_session):
     out = main_module._load_sla_at_risk_extras(db)
     assert sorted(f.sample_id for f in out["waiting"]) == ["P-1", "P-2"]
     assert out["waiting_type"].label == "Waiting on Customer"
-    assert out["titles"] == {"STER-PCR": "Sterility PCR"}
+    svc = db.query(AnalysisService).filter_by(keyword="STER-PCR").one()
+    assert out["titles"] == {"STER-PCR": "Sterility PCR", f"svc:{svc.id}": "Sterility PCR"}

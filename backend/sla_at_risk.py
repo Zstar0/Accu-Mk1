@@ -21,6 +21,16 @@ def _parked(row: dict, *, label: str, color: str, title: str, since: Optional[st
             "label": label, "color": color, "title": title, "since": since}
 
 
+def _line_title(key: str, titles: Mapping[str, str]) -> str:
+    """Catalog name of a pending line. Native per-slot lines are keyed
+    ``svc:<service id>:<slot>`` (hplc_native.parent_line_state_key); the slots
+    of one service share its name, so a blend lists each test once."""
+    if key.startswith("svc:"):
+        key = key.rsplit(":", 1)[0]
+        return titles.get(key) or "Unnamed test"
+    return titles.get(key) or key
+
+
 def build_at_risk(
     rows: Iterable[dict],
     *,
@@ -68,7 +78,7 @@ def build_at_risk(
         lines = row["lines"]
         listed.append({
             **row,
-            "waiting_on": list(dict.fromkeys(names.get(k) or k for k in lines["pending"])),
+            "waiting_on": list(dict.fromkeys(_line_title(k, names) for k in lines["pending"])),
             # No live lines is NOT finished: nothing has been recorded yet.
             "ready": lines["total"] > 0 and not lines["pending"],
         })

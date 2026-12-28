@@ -264,7 +264,8 @@ export function OrderDashboard() {
               <CardContent>
                 <SectionState
                   isPending={cohorts.isPending}
-                  isError={cohorts.isError}
+                  // Never synced means unknown, not zero new customers.
+                  isError={cohorts.isError || cohorts.data?.synced_at === null}
                 >
                   <DashboardBarChart
                     bars={months}

@@ -3,10 +3,14 @@ import type { CustomerCohorts, ExplorerOrder, SlaAtRiskRow } from '@/lib/api'
 export const ORDERS_LOADED = 200
 const CHART_DAYS = 14
 
+// backend/test_accounts.py, which already hides these from the SLA list, plus
+// aperture0. Keep the first four in step with it.
 const TEST_EMAILS = new Set([
   'forrestp@outlook.com',
-  'aperture0@gmail.com',
   'forrest@valenceanalytical.com',
+  'levi@valenceanalytical.com',
+  'drpeptide@harmonypeptide.com',
+  'aperture0@gmail.com',
 ])
 
 export function getOrderEmail(order: ExplorerOrder): string | null {

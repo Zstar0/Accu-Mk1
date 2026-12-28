@@ -61,6 +61,14 @@ def test_waiting_on_uses_catalog_names_once_and_falls_back_to_the_keyword():
     assert row["waiting_on"] == ["Endotoxin", "C"] and row["ready"] is False
 
 
+def test_native_slot_lines_read_as_their_test_name():
+    from lims_analyses.hplc_native import parent_line_state_key as key
+    lines = {1: {key("HPLC-PURITY", 45, 1): "assigned", key("HPLC-PURITY", 45, 2): "assigned",
+                 key("HPLC-ID", 46, 1): "verified", key("OTHER", 47, 1): "assigned"}}
+    row = run([sample(1, "P-1")], lines, titles={"svc:45": "Peptide Purity (HPLC)"})["rows"][0]
+    assert row["waiting_on"] == ["Peptide Purity (HPLC)", "Unnamed test"]
+
+
 def test_ready_only_when_there_are_lines_and_all_are_verified():
     out = run([sample(1, "P-1"), sample(2, "P-2"), sample(3, "P-3")],
               {1: VERIFIED, 2: {}, 3: {"X": "rejected"}})

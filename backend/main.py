@@ -12320,7 +12320,7 @@ class SlaAtRiskOut(BaseModel):
 
 def _load_sla_at_risk_extras(db: Session) -> dict:
     """What SLA At Risk needs on top of ``_load_ready_to_publish_inputs``:
-    open Waiting on Customer flags and the catalog's keyword -> title map.
+    open Waiting on Customer flags and the catalog's test names.
     Kept apart because Ready to Publish splats that loader's dict into its
     engine, so an extra key there would break it."""
     from flags.models import FlagEntityLink, FlagFlag
@@ -12349,8 +12349,10 @@ def _load_sla_at_risk_extras(db: Session) -> dict:
             for f in open_flags for sid in sorted(targets[f.id])
         ],
         "waiting_type": RtpFlagTypeIn(slug=ft.slug, label=ft.label, color=ft.color or "") if ft else None,
-        "titles": {k: t for k, t in db.execute(
-            select(AnalysisService.keyword, AnalysisService.title)).all() if k and t},
+        # Lines are keyed by keyword, or by "svc:<id>:<slot>" for native slots.
+        "titles": {key: t for sid, k, t in db.execute(
+            select(AnalysisService.id, AnalysisService.keyword, AnalysisService.title)).all()
+            if t for key in (k, f"svc:{sid}") if key},
     }
 
 
