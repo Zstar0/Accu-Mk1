@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.67.0 - 2026-12-28
+
+### Order Dashboard
+- **The dashboard leads with samples that are late or close to their SLA.** SLA At Risk replaces Outstanding Orders. It covers every open sample received in the last 30 days, worst first, with the tests each one is waiting on.
+- **Samples open more than 30 days have their own section.** It is closed until you click it, and its count always shows.
+- **New cards:** Late, At risk, Ready to publish, and On time for the last 30 days against the 30 before.
+- **Needs attention** lists failed orders, failed scheduled publishes, and samples on hold or waiting on the customer.
+- **New customers by month** is added. Recent orders and the 14-day chart stay.
+
+### Performance
+- **Ready to Publish and the dashboard share one load of the sample data each minute.** Browsers that ask at the same moment now wait for the same load instead of each starting their own.
+
 ## v1.66.1 - 2026-12-15
 
 ### COA

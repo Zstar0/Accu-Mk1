@@ -218,6 +218,9 @@ def build_ready_rows(
     # .active_by_sample). Rides the row as `scheduled`; the payload builder
     # parks pending/firing ones the way it parks `hold`.
     scheduled: Optional[Mapping[str, dict]] = None,
+    # Also return samples with no ready reason (``reasons`` empty). Ready to
+    # Publish never sets it; the SLA At Risk list needs every open sample.
+    include_unready: bool = False,
 ) -> list[dict]:
     """Qualifying rows, unsorted (see :func:`sort_rows`)."""
     types = {ft.slug: ft for ft in flag_types}
@@ -265,7 +268,7 @@ def build_ready_rows(
             reasons.append(READY_FULL)
         if READY_PARTIAL in kinds:
             reasons.append(READY_PARTIAL)
-        if not reasons:
+        if not reasons and not include_unready:
             continue
 
         sla = None

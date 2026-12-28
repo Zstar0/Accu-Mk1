@@ -12221,9 +12221,7 @@ def reports_ready_to_publish(
     ``include_test_orders=true``. Plain ``def`` on purpose: the DB work is
     synchronous and runs in the threadpool.
     """
-    import ready_to_publish_cache
-    return ready_to_publish_cache.get_or_build(
-        include_test_orders, lambda: _build_ready_to_publish_payload(db, include_test_orders))
+    return _build_ready_to_publish_payload(db, include_test_orders)
 
 
 class ReadyToPublishSummaryOut(BaseModel):
@@ -12238,25 +12236,41 @@ def reports_ready_to_publish_summary(
     _current_user=Depends(get_current_user),
 ):
     """The report's ``totals`` block only, for the header/sidebar count chip.
-    Reads through the same 60 s process cache as the full report (cleared on
+    Reads through the same 60 s inputs cache as the full report (cleared on
     every publish), so a chip polling from every open browser costs one
-    report build per minute at most, not one per client."""
-    import ready_to_publish_cache
-    payload = ready_to_publish_cache.get_or_build(
-        include_test_orders, lambda: _build_ready_to_publish_payload(db, include_test_orders))
+    load per minute at most, not one per client."""
+    payload = _build_ready_to_publish_payload(db, include_test_orders)
     return {"generated_at": payload["generated_at"], "totals": payload["totals"]}
 
 
+def _ready_to_publish_inputs(db: Session) -> tuple[dict, frozenset]:
+    """(engine inputs, test-order sample ids), cached for 60 s and shared by
+    Ready to Publish and SLA At Risk. The load is ~700 queries on prod.
+    Read-only: callers must not change what they get back."""
+    import ready_to_publish_cache
+
+    def _load() -> tuple[dict, frozenset]:
+        # Test ids first: that lookup opens its own session, and ``db`` holds
+        # no connection yet, so the load never needs two at once.
+        test_ids = frozenset(_test_order_senaite_ids())
+        return _load_ready_to_publish_inputs(db), test_ids
+
+    # Auth left a connection checked out on this session. Give it back before
+    # waiting on the build lock, or enough waiters would empty the pool and
+    # starve the one request that is loading.
+    db.rollback()
+    return ready_to_publish_cache.get_or_build("inputs", _load)
+
+
 def _build_ready_to_publish_payload(db: Session, include_test_orders: bool) -> dict:
-    """Uncached report build — the body ``reports_ready_to_publish`` had
-    before the cache (2026-09-11); the cache module owns TTL/invalidation."""
+    """Report build over the shared cached inputs."""
     from ready_to_publish import build_ready_rows, resolve_flag_kinds, sort_rows
 
     try:
-        inputs = _load_ready_to_publish_inputs(db)
+        inputs, test_ids = _ready_to_publish_inputs(db)
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Reports database error: {e}")
-    excluded = frozenset() if include_test_orders else frozenset(_test_order_senaite_ids())
+    excluded = frozenset() if include_test_orders else test_ids
     now_utc = datetime.now(timezone.utc)
     rows = sort_rows(build_ready_rows(
         **inputs, now=now_utc.replace(tzinfo=None), excluded_sample_ids=excluded,
@@ -12289,6 +12303,104 @@ def _build_ready_to_publish_payload(db: Session, include_test_orders: bool) -> d
             for ft in inputs["flag_types"] if ft.slug in kinds
         ],
     }
+
+
+# ── SLA At Risk (Order Dashboard) ──────────────────────────────────
+
+
+class SlaAtRiskRowOut(ReadyRowOut):
+    # Catalog names of the live lines not yet verified.
+    waiting_on: list[str]
+    # Every live line is verified (False when there are no live lines).
+    ready: bool
+
+
+class SlaAtRiskParkedOut(BaseModel):
+    sample_id: str
+    order: str
+    client: Optional[str] = None
+    label: str
+    color: str
+    title: str
+    since: Optional[str] = None
+
+
+class SlaAtRiskOut(BaseModel):
+    generated_at: str
+    rows: list[SlaAtRiskRowOut]
+    # Received more than 30 days ago; not in rows or the late/at_risk totals.
+    old: list[SlaAtRiskRowOut]
+    parked: list[SlaAtRiskParkedOut]
+    totals: dict[str, int]
+
+
+def _load_sla_at_risk_extras(db: Session) -> dict:
+    """What SLA At Risk needs on top of ``_load_ready_to_publish_inputs``:
+    open Waiting on Customer flags and the catalog's test names.
+    Kept apart because Ready to Publish splats that loader's dict into its
+    engine, so an extra key there would break it."""
+    from flags.models import FlagEntityLink, FlagFlag
+    from ready_to_publish import OPEN_FLAG_STATUSES, FlagIn as RtpFlagIn, FlagTypeIn as RtpFlagTypeIn
+    from sla_at_risk import WAITING_ON_CUSTOMER
+
+    ft = db.execute(select(FlagType).where(FlagType.slug == WAITING_ON_CUSTOMER)).scalars().first()
+    open_flags = db.execute(
+        select(FlagFlag).where(FlagFlag.type == WAITING_ON_CUSTOMER,
+                               FlagFlag.status.in_(list(OPEN_FLAG_STATUSES)))
+    ).scalars().all()
+    targets: dict[int, set[str]] = {
+        f.id: ({f.entity_id} if f.entity_type == "sample" and f.entity_id else set()) for f in open_flags
+    }
+    if targets:
+        for fid, eid in db.execute(
+            select(FlagEntityLink.flag_id, FlagEntityLink.entity_id)
+            .where(FlagEntityLink.flag_id.in_(list(targets)), FlagEntityLink.entity_type == "sample")
+        ).all():
+            if eid:
+                targets[fid].add(eid)
+    return {
+        "waiting": [
+            RtpFlagIn(id=f.id, sample_id=sid, type_slug=f.type, status=f.status,
+                      title=_rtp_flag_title(f), created_at=f.created_at)
+            for f in open_flags for sid in sorted(targets[f.id])
+        ],
+        "waiting_type": RtpFlagTypeIn(slug=ft.slug, label=ft.label, color=ft.color or "") if ft else None,
+        # Lines are keyed by keyword, or by "svc:<id>:<slot>" for native slots.
+        "titles": {key: t for sid, k, t in db.execute(
+            select(AnalysisService.id, AnalysisService.keyword, AnalysisService.title)).all()
+            if t for key in (k, f"svc:{sid}") if key},
+    }
+
+
+def _build_sla_at_risk_payload(db: Session) -> dict:
+    from ready_to_publish import build_ready_rows
+    from sla_at_risk import build_at_risk
+
+    try:
+        inputs, test_ids = _ready_to_publish_inputs(db)
+        extras = _load_sla_at_risk_extras(db)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Reports database error: {e}")
+    now_utc = datetime.now(timezone.utc)
+    now = now_utc.replace(tzinfo=None)
+    rows = build_ready_rows(
+        **inputs, now=now, include_unready=True,
+        excluded_sample_ids=test_ids,
+    )
+    return {"generated_at": now_utc.isoformat().replace("+00:00", "Z"), **build_at_risk(rows, now=now, **extras)}
+
+
+@app.get("/reports/sla-at-risk", response_model=SlaAtRiskOut)
+def reports_sla_at_risk(
+    db: Session = Depends(get_db),
+    _current_user=Depends(get_current_user),
+):
+    """Every open, received sample that is late or inside its tier's amber
+    window, worst first, plus the samples parked by an On Hold or Waiting on
+    Customer flag. Test orders are left out. Unlike Order Status this covers
+    every open sample, not the newest 200 orders. Shares Ready to Publish's
+    60 s inputs cache, so a publish clears it. Plain ``def``: synchronous DB work."""
+    return _build_sla_at_risk_payload(db)
 
 
 # ── Reports read-model: source-set SQL ─────────────────────────────
