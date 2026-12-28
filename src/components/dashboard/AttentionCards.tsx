@@ -112,7 +112,7 @@ export function KpiRow({
           publish.known ? publish.ready : undefined,
           Boolean(publish.failed)
         )}
-        detail={`plus ${publish.partial} partial`}
+        detail={publish.known ? `plus ${publish.partial} partial` : 'samples'}
         onClick={() => navigateTo('reports', 'ready-to-publish')}
       />
       <Kpi

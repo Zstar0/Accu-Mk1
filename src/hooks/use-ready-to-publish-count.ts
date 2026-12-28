@@ -25,8 +25,9 @@ export const READY_TO_PUBLISH_SUMMARY_KEY = [
 export interface ReadyToPublishCounts {
   ready: number
   partial: number
-  /** False while loading or after a failure, when the zeros mean nothing. */
+  /** False until the first success, when the zeros mean nothing. */
   known?: boolean
+  /** The last fetch failed; any counts are from before that. */
   failed?: boolean
 }
 
@@ -41,5 +42,10 @@ export function useReadyToPublishCount(): ReadyToPublishCounts {
   const totals = data?.totals
   if (!totals) return { ready: 0, partial: 0, known: false, failed: isError }
   const partial = totals.flag_partial
-  return { ready: Math.max(0, totals.rows - partial), partial, known: true }
+  return {
+    ready: Math.max(0, totals.rows - partial),
+    partial,
+    known: true,
+    failed: isError,
+  }
 }

@@ -58,9 +58,14 @@ export function WaitingOn({ row }: { row: SlaAtRiskRow }) {
       {rest.length > 0 && (
         <Tooltip>
           <TooltipTrigger asChild>
-            <Badge variant="outline" className="font-normal">
+            <button
+              type="button"
+              aria-label={`${rest.length} more tests`}
+              className="rounded-md border px-2 py-0.5 text-xs"
+              onClick={e => e.stopPropagation()}
+            >
               +{rest.length}
-            </Badge>
+            </button>
           </TooltipTrigger>
           <TooltipContent className="max-w-xs text-xs">
             {rest.join(', ')}
