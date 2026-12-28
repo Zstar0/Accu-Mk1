@@ -38,7 +38,7 @@ export function WaitingOn({ row }: { row: SlaAtRiskRow }) {
     return (
       <Badge
         variant="outline"
-        className="border-emerald-500/40 text-emerald-400"
+        className="border-emerald-500/40 text-emerald-600 dark:text-emerald-400"
       >
         Ready to publish
       </Badge>

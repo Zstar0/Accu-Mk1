@@ -98,13 +98,15 @@ export function KpiRow({
         label="Late"
         value={known(totals?.late, atRiskFailed)}
         detail="samples past SLA"
-        tone={totals?.late ? 'text-red-400' : undefined}
+        tone={totals?.late ? 'text-red-600 dark:text-red-400' : undefined}
       />
       <Kpi
         label="At risk"
         value={known(totals?.at_risk, atRiskFailed)}
         detail="samples close to their SLA"
-        tone={totals?.at_risk ? 'text-amber-400' : undefined}
+        tone={
+          totals?.at_risk ? 'text-amber-600 dark:text-amber-400' : undefined
+        }
       />
       <Kpi
         label="Ready to publish"
@@ -155,7 +157,7 @@ function AttentionLine({
         className={cn(
           'font-semibold tabular-nums',
           count === null ? 'text-xs text-muted-foreground' : 'text-lg',
-          onClick && count ? 'text-red-400' : ''
+          onClick && count ? 'text-red-600 dark:text-red-400' : ''
         )}
       >
         {count === null ? 'Unavailable' : (count ?? '...')}
