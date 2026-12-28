@@ -12221,9 +12221,7 @@ def reports_ready_to_publish(
     ``include_test_orders=true``. Plain ``def`` on purpose: the DB work is
     synchronous and runs in the threadpool.
     """
-    import ready_to_publish_cache
-    return ready_to_publish_cache.get_or_build(
-        include_test_orders, lambda: _build_ready_to_publish_payload(db, include_test_orders))
+    return _build_ready_to_publish_payload(db, include_test_orders)
 
 
 class ReadyToPublishSummaryOut(BaseModel):
@@ -12238,25 +12236,31 @@ def reports_ready_to_publish_summary(
     _current_user=Depends(get_current_user),
 ):
     """The report's ``totals`` block only, for the header/sidebar count chip.
-    Reads through the same 60 s process cache as the full report (cleared on
+    Reads through the same 60 s inputs cache as the full report (cleared on
     every publish), so a chip polling from every open browser costs one
-    report build per minute at most, not one per client."""
-    import ready_to_publish_cache
-    payload = ready_to_publish_cache.get_or_build(
-        include_test_orders, lambda: _build_ready_to_publish_payload(db, include_test_orders))
+    load per minute at most, not one per client."""
+    payload = _build_ready_to_publish_payload(db, include_test_orders)
     return {"generated_at": payload["generated_at"], "totals": payload["totals"]}
 
 
+def _ready_to_publish_inputs(db: Session) -> tuple[dict, frozenset]:
+    """(engine inputs, test-order sample ids), cached for 60 s and shared by
+    Ready to Publish and SLA At Risk. The load is ~700 queries on prod.
+    Read-only: callers must not change what they get back."""
+    import ready_to_publish_cache
+    return ready_to_publish_cache.get_or_build(
+        "inputs", lambda: (_load_ready_to_publish_inputs(db), frozenset(_test_order_senaite_ids())))
+
+
 def _build_ready_to_publish_payload(db: Session, include_test_orders: bool) -> dict:
-    """Uncached report build — the body ``reports_ready_to_publish`` had
-    before the cache (2026-09-11); the cache module owns TTL/invalidation."""
+    """Report build over the shared cached inputs."""
     from ready_to_publish import build_ready_rows, resolve_flag_kinds, sort_rows
 
     try:
-        inputs = _load_ready_to_publish_inputs(db)
+        inputs, test_ids = _ready_to_publish_inputs(db)
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Reports database error: {e}")
-    excluded = frozenset() if include_test_orders else frozenset(_test_order_senaite_ids())
+    excluded = frozenset() if include_test_orders else test_ids
     now_utc = datetime.now(timezone.utc)
     rows = sort_rows(build_ready_rows(
         **inputs, now=now_utc.replace(tzinfo=None), excluded_sample_ids=excluded,
@@ -12363,7 +12367,7 @@ def _build_sla_at_risk_payload(db: Session) -> dict:
     from sla_at_risk import build_at_risk
 
     try:
-        inputs = _load_ready_to_publish_inputs(db)
+        inputs, test_ids = _ready_to_publish_inputs(db)
         extras = _load_sla_at_risk_extras(db)
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Reports database error: {e}")
@@ -12371,7 +12375,7 @@ def _build_sla_at_risk_payload(db: Session) -> dict:
     now = now_utc.replace(tzinfo=None)
     rows = build_ready_rows(
         **inputs, now=now, include_unready=True,
-        excluded_sample_ids=frozenset(_test_order_senaite_ids()),
+        excluded_sample_ids=test_ids,
     )
     return {"generated_at": now_utc.isoformat().replace("+00:00", "Z"), **build_at_risk(rows, now=now, **extras)}
 
@@ -12385,9 +12389,8 @@ def reports_sla_at_risk(
     window, worst first, plus the samples parked by an On Hold or Waiting on
     Customer flag. Test orders are left out. Unlike Order Status this covers
     every open sample, not the newest 200 orders. Shares Ready to Publish's
-    60 s cache, so a publish clears it. Plain ``def``: synchronous DB work."""
-    import ready_to_publish_cache
-    return ready_to_publish_cache.get_or_build("sla_at_risk", lambda: _build_sla_at_risk_payload(db))
+    60 s inputs cache, so a publish clears it. Plain ``def``: synchronous DB work."""
+    return _build_sla_at_risk_payload(db)
 
 
 # ── Reports read-model: source-set SQL ─────────────────────────────

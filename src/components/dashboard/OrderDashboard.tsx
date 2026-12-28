@@ -137,12 +137,13 @@ export function OrderDashboard() {
     staleTime: 30_000,
     refetchInterval: 60_000,
   })
-  // Monthly counts barely move, so five minutes is often enough.
+  // Monthly counts barely move, and the server takes seconds to build them.
   const cohorts = useQuery({
     queryKey: ['customers', 'cohorts'],
     queryFn: () => getCustomerCohorts(true),
-    staleTime: 60_000,
-    refetchInterval: 300_000,
+    staleTime: 1_800_000,
+    gcTime: 1_800_000,
+    refetchInterval: 1_800_000,
   })
 
   const orders = useMemo(
