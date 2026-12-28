@@ -12291,6 +12291,100 @@ def _build_ready_to_publish_payload(db: Session, include_test_orders: bool) -> d
     }
 
 
+# ── SLA At Risk (Order Dashboard) ──────────────────────────────────
+
+
+class SlaAtRiskRowOut(ReadyRowOut):
+    # Catalog names of the live lines not yet verified.
+    waiting_on: list[str]
+    # Every live line is verified (False when there are no live lines).
+    ready: bool
+
+
+class SlaAtRiskParkedOut(BaseModel):
+    sample_id: str
+    order: str
+    client: Optional[str] = None
+    label: str
+    color: str
+    title: str
+    since: Optional[str] = None
+
+
+class SlaAtRiskOut(BaseModel):
+    generated_at: str
+    rows: list[SlaAtRiskRowOut]
+    parked: list[SlaAtRiskParkedOut]
+    totals: dict[str, int]
+
+
+def _load_sla_at_risk_extras(db: Session) -> dict:
+    """What SLA At Risk needs on top of ``_load_ready_to_publish_inputs``:
+    open Waiting on Customer flags and the catalog's keyword -> title map.
+    Kept apart because Ready to Publish splats that loader's dict into its
+    engine, so an extra key there would break it."""
+    from flags.models import FlagEntityLink, FlagFlag
+    from ready_to_publish import OPEN_FLAG_STATUSES, FlagIn as RtpFlagIn, FlagTypeIn as RtpFlagTypeIn
+    from sla_at_risk import WAITING_ON_CUSTOMER
+
+    ft = db.execute(select(FlagType).where(FlagType.slug == WAITING_ON_CUSTOMER)).scalars().first()
+    open_flags = db.execute(
+        select(FlagFlag).where(FlagFlag.type == WAITING_ON_CUSTOMER,
+                               FlagFlag.status.in_(list(OPEN_FLAG_STATUSES)))
+    ).scalars().all()
+    targets: dict[int, set[str]] = {
+        f.id: ({f.entity_id} if f.entity_type == "sample" and f.entity_id else set()) for f in open_flags
+    }
+    if targets:
+        for fid, eid in db.execute(
+            select(FlagEntityLink.flag_id, FlagEntityLink.entity_id)
+            .where(FlagEntityLink.flag_id.in_(list(targets)), FlagEntityLink.entity_type == "sample")
+        ).all():
+            if eid:
+                targets[fid].add(eid)
+    return {
+        "waiting": [
+            RtpFlagIn(id=f.id, sample_id=sid, type_slug=f.type, status=f.status,
+                      title=_rtp_flag_title(f), created_at=f.created_at)
+            for f in open_flags for sid in sorted(targets[f.id])
+        ],
+        "waiting_type": RtpFlagTypeIn(slug=ft.slug, label=ft.label, color=ft.color or "") if ft else None,
+        "titles": {k: t for k, t in db.execute(
+            select(AnalysisService.keyword, AnalysisService.title)).all() if k and t},
+    }
+
+
+def _build_sla_at_risk_payload(db: Session) -> dict:
+    from ready_to_publish import build_ready_rows
+    from sla_at_risk import build_at_risk
+
+    try:
+        inputs = _load_ready_to_publish_inputs(db)
+        extras = _load_sla_at_risk_extras(db)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Reports database error: {e}")
+    now_utc = datetime.now(timezone.utc)
+    rows = build_ready_rows(
+        **inputs, now=now_utc.replace(tzinfo=None), include_unready=True,
+        excluded_sample_ids=frozenset(_test_order_senaite_ids()),
+    )
+    return {"generated_at": now_utc.isoformat().replace("+00:00", "Z"), **build_at_risk(rows, **extras)}
+
+
+@app.get("/reports/sla-at-risk", response_model=SlaAtRiskOut)
+def reports_sla_at_risk(
+    db: Session = Depends(get_db),
+    _current_user=Depends(get_current_user),
+):
+    """Every open, received sample that is late or inside its tier's amber
+    window, worst first, plus the samples parked by an On Hold or Waiting on
+    Customer flag. Test orders are left out. Unlike Order Status this covers
+    every open sample, not the newest 200 orders. Shares Ready to Publish's
+    60 s cache, so a publish clears it. Plain ``def``: synchronous DB work."""
+    import ready_to_publish_cache
+    return ready_to_publish_cache.get_or_build("sla_at_risk", lambda: _build_sla_at_risk_payload(db))
+
+
 # ── Reports read-model: source-set SQL ─────────────────────────────
 # `published_coa_results` mirrors published PRIMARY COAs only — one row per
 # analyte per LAB RESULT, which is the grain every reader assumes.

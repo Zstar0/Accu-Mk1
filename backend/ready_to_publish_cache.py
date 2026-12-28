@@ -17,10 +17,11 @@ from typing import Any, Callable, Optional
 TTL_SECONDS = 60.0
 
 _lock = threading.Lock()
-_entries: dict[bool, tuple[float, Any]] = {}
+# Ready to Publish keys by its bool flag; SLA At Risk by a string.
+_entries: dict[bool | str, tuple[float, Any]] = {}
 
 
-def get_or_build(include_test_orders: bool, build: Callable[[], Any],
+def get_or_build(include_test_orders: bool | str, build: Callable[[], Any],
                  *, now: Optional[float] = None) -> Any:
     """Return the cached payload for this variant, building it when missing
     or older than TTL. The build runs outside the lock (it is the slow part);
