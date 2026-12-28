@@ -60,6 +60,11 @@ listed under Needs Attention whatever their SLA colour. Scheduled samples are
 finished work held on purpose, so they appear in neither place. A failed schedule
 is not parked.
 
+**Older than 30 days (Handler, 2026-12-28).** Late or at-risk samples received more
+than 30 calendar days ago go in their own collapsed section, "Open more than 30
+days". They are left out of the Late and At risk counts; the Late card shows how
+many there are. Without this, long-open samples fill the top of the list.
+
 **SLA target:** the Ready to Publish rule, unchanged. Tightest tier until a COA has
 gone out, then the loosest, in business hours.
 
@@ -75,12 +80,12 @@ position of its worst sample.
   When true, samples with no ready reason are kept. The default leaves Ready to
   Publish exactly as it is.
 - `backend/sla_at_risk.py` (new, pure): turns those rows plus the Waiting on
-  Customer flags into `rows`, `parked` and `totals`.
+  Customer flags into `rows`, `old`, `parked` and `totals`.
 - `GET /reports/sla-at-risk` in `backend/main.py`: signed-in users, plain `def`,
   60 second cache in the existing `ready_to_publish_cache`, so any publish clears
   it. Failure returns 503 like its siblings.
 
-`totals`: `late`, `at_risk`, `orders`, `parked`.
+`totals`: `late`, `at_risk`, `orders`, `old`, `parked`.
 
 ## Frontend
 

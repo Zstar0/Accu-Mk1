@@ -1,10 +1,10 @@
 """Tests for the pure SLA At Risk engine (``backend/sla_at_risk.py``)."""
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 import pytest
 
 from ready_to_publish import FlagIn, FlagTypeIn, SampleIn, TierIn, build_ready_rows
-from sla_at_risk import build_at_risk
+from sla_at_risk import OLD_AFTER, build_at_risk
 from sla_engine import BusinessSchedule
 
 SCHEDULE = BusinessSchedule(open_time=time(9, 0), close_time=time(17, 0), timezone="America/Los_Angeles",
@@ -40,19 +40,33 @@ def flag(id, sid, slug="waiting_on_customer", status="open", title="Confirm lot"
 
 
 def run(samples, lines, *, waiting=(), titles=None, **kw):
-    return build_at_risk(rows_for(samples, lines, **kw), waiting=waiting, waiting_type=WAIT_T, titles=titles)
+    return build_at_risk(rows_for(samples, lines, **kw), now=NOW, waiting=waiting, waiting_type=WAIT_T, titles=titles)
 
 
 def test_lists_late_and_amber_but_not_green_or_unreceived():
     out = run([sample(1, "P-1", AMBER, "WP-2"), sample(2, "P-2", LATE), sample(3, "P-3", FRESH),
                sample(4, "P-4", None)], {i: PENDING for i in range(1, 5)})
     assert [r["sample_id"] for r in out["rows"]] == ["P-2", "P-1"]
-    assert out["totals"] == {"late": 1, "at_risk": 1, "orders": 2, "parked": 0}
+    assert out["totals"] == {"late": 1, "at_risk": 1, "orders": 2, "old": 0, "parked": 0}
 
 
 def test_worst_sample_first_by_remaining_time():
     out = run([sample(1, "P-1", LATE), sample(2, "P-2", datetime(2026, 8, 20, 16, 0))], {1: PENDING, 2: PENDING})
     assert [r["sample_id"] for r in out["rows"]] == ["P-2", "P-1"]
+
+
+def test_samples_received_over_30_days_ago_get_their_own_list():
+    edge = NOW - OLD_AFTER
+    out = run([sample(1, "P-1", edge), sample(2, "P-2", edge - timedelta(minutes=1)),
+               sample(3, "P-3", edge - timedelta(days=200))], {i: PENDING for i in (1, 2, 3)})
+    assert [r["sample_id"] for r in out["rows"]] == ["P-1"]
+    assert [r["sample_id"] for r in out["old"]] == ["P-3", "P-2"]
+    assert out["totals"] == {"late": 1, "at_risk": 0, "orders": 1, "old": 2, "parked": 0}
+
+
+def test_old_sample_on_hold_is_parked_not_old():
+    out = run([sample(1, "P-1", NOW - timedelta(days=90))], {1: PENDING}, flags=[flag(5, "P-1", "h")])
+    assert out["old"] == [] and out["totals"]["parked"] == 1
 
 
 def test_waiting_on_uses_catalog_names_once_and_falls_back_to_the_keyword():

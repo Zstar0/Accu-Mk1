@@ -1,5 +1,5 @@
 """Tests for GET /reports/sla-at-risk. The rules live in test_sla_at_risk.py."""
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -24,17 +24,18 @@ def _clear_cache():
     ready_to_publish_cache.invalidate()
 
 
-def _sample(pk, sid):
+def _sample(pk, sid, days_ago=20):
     return SampleIn(pk=pk, sample_id=sid, status="sample_received", order="WP-7001", client="Acme",
-                    email="lab@acme.test", date_received=datetime(2026, 8, 3, 16, 0), lot="L1",
+                    email="lab@acme.test", date_received=datetime.utcnow() - timedelta(days=days_ago), lot="L1",
                     analytes=("BPC-157",), external_uid=f"U{pk}")
 
 
 @pytest.fixture
 def use(monkeypatch):
     inputs = {
-        "samples": [_sample(1, "P-1"), _sample(2, "P-2"), _sample(3, "P-3")],
-        "line_states_by_pk": {i: {"HPLC-PUR": "verified", "STER-PCR": "assigned"} for i in (1, 2, 3)},
+        "samples": [_sample(1, "P-1"), _sample(2, "P-2"), _sample(3, "P-3"),
+                    _sample(4, "P-4", days_ago=60)],
+        "line_states_by_pk": {i: {"HPLC-PUR": "verified", "STER-PCR": "assigned"} for i in (1, 2, 3, 4)},
         "flags": [FlagIn(id=4, sample_id="P-1", type_slug="r", status="open", title="Send it")],
         "flag_types": [FlagTypeIn(slug="r", label="Ready for Publish", color="#088000")],
         "priorities": {}, "services_of": {},
@@ -75,7 +76,8 @@ def test_payload(use):
         ("P-1", ["Sterility PCR"], False)]
     assert [(p["sample_id"], p["label"], p["title"]) for p in body["parked"]] == [
         ("P-2", "Waiting on Customer", "Confirm lot")]
-    assert body["totals"] == {"late": 1, "at_risk": 0, "orders": 1, "parked": 1}
+    assert body["totals"] == {"late": 1, "at_risk": 0, "orders": 1, "old": 1, "parked": 1}
+    assert [x["sample_id"] for x in body["old"]] == ["P-4"]
 
 
 def test_response_model_declares_every_engine_key(use):
@@ -83,7 +85,7 @@ def test_response_model_declares_every_engine_key(use):
     raw = main_module._build_sla_at_risk_payload(MagicMock())
     body = client.get(URL).json()
     assert set(raw) == set(body)
-    assert raw["rows"] and raw["parked"]
+    assert raw["rows"] and raw["old"] and raw["parked"]
 
     def walk(a, b, path):
         if isinstance(a, dict) and isinstance(b, dict):
@@ -93,6 +95,7 @@ def test_response_model_declares_every_engine_key(use):
         elif isinstance(a, list) and a:
             walk(a[0], b[0], f"{path}[]")
     walk(raw["rows"], body["rows"], "rows")
+    walk(raw["old"], body["old"], "old")
     walk(raw["parked"], body["parked"], "parked")
 
 
