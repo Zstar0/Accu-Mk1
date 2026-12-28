@@ -9572,6 +9572,41 @@ export async function getReadyToPublish(
   return response.json()
 }
 
+/** A late or nearly-late open sample (Order Dashboard). */
+export interface SlaAtRiskRow extends ReadyRow {
+  /** Names of the tests not yet verified. */
+  waiting_on: string[]
+  /** Every live line is verified; false when there are no live lines. */
+  ready: boolean
+}
+
+/** A sample taken out of the at-risk list by an open flag. */
+export interface SlaAtRiskParked {
+  sample_id: string
+  order: string
+  client: string | null
+  label: string
+  color: string
+  title: string
+  since: string | null
+}
+
+export interface SlaAtRiskReport {
+  generated_at: string
+  rows: SlaAtRiskRow[]
+  parked: SlaAtRiskParked[]
+  totals: { late: number; at_risk: number; orders: number; parked: number }
+}
+
+/** Every open sample that is late or at risk, worst first. */
+export async function getSlaAtRisk(): Promise<SlaAtRiskReport> {
+  const response = await fetch(`${API_BASE_URL()}/reports/sla-at-risk`, {
+    headers: getBearerHeaders(),
+  })
+  if (!response.ok) throw new Error(`SLA at risk failed: ${response.status}`)
+  return response.json()
+}
+
 // ---------------------------------------------------------------------------
 // Customer Insights (/reports/customers/*)
 // ---------------------------------------------------------------------------
