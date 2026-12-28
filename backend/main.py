@@ -12314,6 +12314,8 @@ class SlaAtRiskParkedOut(BaseModel):
 class SlaAtRiskOut(BaseModel):
     generated_at: str
     rows: list[SlaAtRiskRowOut]
+    # Received more than 30 days ago; not in rows or the late/at_risk totals.
+    old: list[SlaAtRiskRowOut]
     parked: list[SlaAtRiskParkedOut]
     totals: dict[str, int]
 
@@ -12366,11 +12368,12 @@ def _build_sla_at_risk_payload(db: Session) -> dict:
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Reports database error: {e}")
     now_utc = datetime.now(timezone.utc)
+    now = now_utc.replace(tzinfo=None)
     rows = build_ready_rows(
-        **inputs, now=now_utc.replace(tzinfo=None), include_unready=True,
+        **inputs, now=now, include_unready=True,
         excluded_sample_ids=frozenset(_test_order_senaite_ids()),
     )
-    return {"generated_at": now_utc.isoformat().replace("+00:00", "Z"), **build_at_risk(rows, **extras)}
+    return {"generated_at": now_utc.isoformat().replace("+00:00", "Z"), **build_at_risk(rows, now=now, **extras)}
 
 
 @app.get("/reports/sla-at-risk", response_model=SlaAtRiskOut)

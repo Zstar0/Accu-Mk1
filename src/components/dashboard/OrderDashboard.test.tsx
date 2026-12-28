@@ -78,9 +78,13 @@ function order(id: string, over: Partial<ExplorerOrder> = {}): ExplorerOrder {
   }
 }
 
-const report = (rows: SlaAtRiskRow[]): SlaAtRiskReport => ({
+const report = (
+  rows: SlaAtRiskRow[],
+  old: SlaAtRiskRow[] = []
+): SlaAtRiskReport => ({
   generated_at: '',
   rows,
+  old,
   parked: [
     {
       sample_id: 'P-9',
@@ -92,7 +96,13 @@ const report = (rows: SlaAtRiskRow[]): SlaAtRiskReport => ({
       since: null,
     },
   ],
-  totals: { late: rows.length, at_risk: 0, orders: 1, parked: 1 },
+  totals: {
+    late: rows.length,
+    at_risk: 0,
+    orders: 1,
+    old: old.length,
+    parked: 1,
+  },
 })
 
 function setup() {
@@ -174,7 +184,7 @@ describe('OrderDashboard', () => {
   it('puts late and at risk under their own labels', async () => {
     vi.mocked(api.getSlaAtRisk).mockResolvedValue({
       ...report([]),
-      totals: { late: 5, at_risk: 4, orders: 9, parked: 1 },
+      totals: { late: 5, at_risk: 4, orders: 9, old: 0, parked: 1 },
     })
     setup()
     await screen.findByText('Nothing is late or at risk')
@@ -305,6 +315,21 @@ describe('OrderDashboard', () => {
     expect(
       await screen.findByText('Nothing is late or at risk')
     ).toBeInTheDocument()
+  })
+
+  it('keeps old samples counted but closed until asked', async () => {
+    vi.mocked(api.getSlaAtRisk).mockResolvedValue(
+      report([risk('P-1', 'WP-1')], [risk('P-2', 'WP-2'), risk('P-3', '')])
+    )
+    setup()
+    const toggle = await screen.findByRole('button', {
+      name: 'Open more than 30 days (2 samples)',
+    })
+    expect(kpi('Late')).toHaveTextContent(/^Late1.*plus 2 older than 30 days/)
+    expect(screen.queryByText('P-2')).toBeNull()
+    await userEvent.click(toggle)
+    expect(screen.getByText('P-2')).toBeInTheDocument()
+    expect(screen.getByText('P-3')).toBeInTheDocument()
   })
 
   it('caps the list at 25 orders until asked', async () => {

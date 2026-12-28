@@ -26,6 +26,7 @@ import {
 import { SlaCell } from '@/components/reports/ReadyToPublishReport'
 import type { SlaAtRiskReport, SlaAtRiskRow } from '@/lib/api'
 import { shortOrder } from '@/lib/endo-worksheet'
+import { cn } from '@/lib/utils'
 import { useUIStore } from '@/store/ui-store'
 import { groupAtRisk, type AtRiskOrder } from './order-dashboard-utils'
 import { SectionState } from './SectionState'
@@ -161,6 +162,41 @@ function OrderRows({ group }: { group: AtRiskOrder }) {
   )
 }
 
+function OrdersTable({ groups }: { groups: AtRiskOrder[] }) {
+  const [showAll, setShowAll] = useState(false)
+  const shown = showAll ? groups : groups.slice(0, ORDERS_SHOWN)
+  return (
+    <>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Order / sample</TableHead>
+            <TableHead>Customer / waiting on</TableHead>
+            <TableHead className="text-right">SLA</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {shown.map(group => (
+            <OrderRows key={group.key} group={group} />
+          ))}
+        </TableBody>
+      </Table>
+      {groups.length > ORDERS_SHOWN && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mt-2 w-full text-xs"
+          onClick={() => setShowAll(v => !v)}
+        >
+          {showAll
+            ? `Show the worst ${ORDERS_SHOWN}`
+            : `Show all ${groups.length} orders`}
+        </Button>
+      )}
+    </>
+  )
+}
+
 export function SlaAtRiskCard({
   data,
   isPending,
@@ -171,9 +207,9 @@ export function SlaAtRiskCard({
   isError: boolean
 }) {
   const navigateTo = useUIStore(state => state.navigateTo)
-  const [showAll, setShowAll] = useState(false)
+  const [showOld, setShowOld] = useState(false)
   const groups = groupAtRisk(data?.rows ?? [])
-  const shown = showAll ? groups : groups.slice(0, ORDERS_SHOWN)
+  const old = data?.old ?? []
   const samples = data?.rows.length ?? 0
   return (
     <Card className="gap-3">
@@ -200,35 +236,32 @@ export function SlaAtRiskCard({
         <SectionState isPending={isPending} isError={isError}>
           {groups.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
-              Nothing is late or at risk
+              {old.length
+                ? 'Nothing from the last 30 days is late or at risk'
+                : 'Nothing is late or at risk'}
             </p>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Order / sample</TableHead>
-                  <TableHead>Customer / waiting on</TableHead>
-                  <TableHead className="text-right">SLA</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {shown.map(group => (
-                  <OrderRows key={group.key} group={group} />
-                ))}
-              </TableBody>
-            </Table>
+            <OrdersTable groups={groups} />
           )}
-          {groups.length > ORDERS_SHOWN && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="mt-2 w-full text-xs"
-              onClick={() => setShowAll(v => !v)}
-            >
-              {showAll
-                ? `Show the worst ${ORDERS_SHOWN}`
-                : `Show all ${groups.length} orders`}
-            </Button>
+          {old.length > 0 && (
+            <div className="mt-3 border-t pt-3">
+              <button
+                type="button"
+                aria-expanded={showOld}
+                className="flex w-full items-center gap-1 text-left text-sm hover:underline"
+                onClick={() => setShowOld(v => !v)}
+              >
+                <ChevronRight
+                  className={cn(
+                    'h-4 w-4 transition-transform',
+                    showOld && 'rotate-90'
+                  )}
+                />
+                Open more than 30 days ({old.length} sample
+                {old.length === 1 ? '' : 's'})
+              </button>
+              {showOld && <OrdersTable groups={groupAtRisk(old)} />}
+            </div>
           )}
         </SectionState>
       </CardContent>

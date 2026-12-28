@@ -97,7 +97,11 @@ export function KpiRow({
       <Kpi
         label="Late"
         value={known(totals?.late, atRiskFailed)}
-        detail="samples past SLA"
+        detail={
+          totals?.old
+            ? `samples past SLA, plus ${totals.old} older than 30 days`
+            : 'samples past SLA'
+        }
         tone={totals?.late ? 'text-red-600 dark:text-red-400' : undefined}
       />
       <Kpi

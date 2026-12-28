@@ -9592,8 +9592,16 @@ export interface SlaAtRiskParked {
 export interface SlaAtRiskReport {
   generated_at: string
   rows: SlaAtRiskRow[]
+  /** Received more than 30 days ago. Not in `rows` or the late/at_risk totals. */
+  old: SlaAtRiskRow[]
   parked: SlaAtRiskParked[]
-  totals: { late: number; at_risk: number; orders: number; parked: number }
+  totals: {
+    late: number
+    at_risk: number
+    orders: number
+    old: number
+    parked: number
+  }
 }
 
 /** Every open sample that is late or at risk, worst first. */

@@ -7,11 +7,15 @@ docs/superpowers/specs/2026-12-28-order-dashboard-attention-design.md
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Iterable, Mapping, Optional
 
 from ready_to_publish import OPEN_FLAG_STATUSES, FlagIn, FlagTypeIn, sort_rows
 
 WAITING_ON_CUSTOMER = "waiting_on_customer"
+# Handler ruling 2026-12-28: samples received longer ago than this get their own
+# list, so stale ones cannot bury current work. Counted, never dropped.
+OLD_AFTER = timedelta(days=30)
 # scheduled_publish.PARKED_STATUSES; that module pulls in the ORM.
 _SCHEDULE_PARKED = frozenset({"pending", "firing"})
 
@@ -34,11 +38,15 @@ def _line_title(key: str, titles: Mapping[str, str]) -> str:
 def build_at_risk(
     rows: Iterable[dict],
     *,
+    now: datetime,
     waiting: Iterable[FlagIn] = (),
     waiting_type: Optional[FlagTypeIn] = None,
     titles: Optional[Mapping[str, str]] = None,
 ) -> dict:
-    """Split open samples into ``rows`` (red/amber, worst first) and ``parked``.
+    """Split open samples into ``rows`` (red/amber, worst first), ``old`` (the
+    same, received more than ``OLD_AFTER`` before ``now``) and ``parked``.
+    ``now`` is naive UTC, like ``received_at``. The late, at_risk and orders
+    totals describe ``rows`` only.
 
     A sample lands in at most one list. On Hold wins, then Waiting on
     Customer; a pending or firing scheduled publish is finished work held on
@@ -54,6 +62,7 @@ def build_at_risk(
             waiting_by_sample[f.sample_id] = f
 
     listed: list[dict] = []
+    old: list[dict] = []
     parked: list[dict] = []
     for row in rows:
         hold = row["hold"]
@@ -76,7 +85,8 @@ def build_at_risk(
         if not row["sla"] or row["sla"]["color"] not in ("red", "amber"):
             continue
         lines = row["lines"]
-        listed.append({
+        is_old = datetime.fromisoformat(row["received_at"]) < now - OLD_AFTER
+        (old if is_old else listed).append({
             **row,
             "waiting_on": list(dict.fromkeys(_line_title(k, names) for k in lines["pending"])),
             # No live lines is NOT finished: nothing has been recorded yet.
@@ -87,12 +97,14 @@ def build_at_risk(
     parked.sort(key=lambda p: (p["since"] or "9999", p["sample_id"]))
     return {
         "rows": listed,
+        "old": sort_rows(old),
         "parked": parked,
         "totals": {
             "late": sum(1 for r in listed if r["sla"]["color"] == "red"),
             "at_risk": sum(1 for r in listed if r["sla"]["color"] == "amber"),
             # A sample with no order number counts as its own order.
             "orders": len({r["order"] or r["sample_id"] for r in listed}),
+            "old": len(old),
             "parked": len(parked),
         },
     }
