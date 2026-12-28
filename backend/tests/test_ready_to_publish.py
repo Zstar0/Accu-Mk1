@@ -315,3 +315,14 @@ def test_scheduled_publish_rides_the_row_and_coexists_with_hold():
     assert by["P-2"]["scheduled"] is None
     # Callers that do not pass the mapping get None, not a KeyError.
     assert build([sample(1, "P-1")], {1: {"HPLC-PUR": "verified"}})[0]["scheduled"] is None
+
+
+def test_unready_samples_only_appear_when_asked_for():
+    """SLA At Risk opts in; Ready to Publish must keep dropping them."""
+    samples = [sample(1, "P-1"), sample(2, "P-2")]
+    lines = {1: {"HPLC-PUR": "verified"}, 2: {"HPLC-PUR": "to_be_verified"}}
+    default = build(samples, lines)
+    assert [r["sample_id"] for r in default] == ["P-1"]
+    everything = build(samples, lines, include_unready=True)
+    assert [r["sample_id"] for r in everything] == ["P-1", "P-2"]
+    assert everything[0] == default[0] and everything[1]["reasons"] == []
