@@ -1341,6 +1341,30 @@ class WorksheetNote(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class PcrResultPlate(Base):
+    """One plate of PCR results on a worksheet, as read from a QuantStudio export
+    or started by hand (pcr_results.py). `data` keeps the readings, the changes
+    made by hand and the cutoffs; calls and verdicts are worked out on the
+    screen and never stored. Removing marks the row; only deleting the worksheet deletes
+    it, and that is refused while any plate is still on it."""
+    __tablename__ = "pcr_result_plates"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    worksheet_id: Mapped[int] = mapped_column(
+        ForeignKey("worksheets.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Always assigned a new dict: a plain JSON column does not see in-place edits.
+    data: Mapped[dict] = mapped_column(JSON, nullable=False)
+    # Rises with every change; an update names the one it was made on.
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    applied_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    applied_by: Mapped[str] = mapped_column(String(300), nullable=False)
+    applied_by_user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    removed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    removed_by_user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
 class WizardMeasurement(Base):
     """
     Individual balance reading within a wizard session.
