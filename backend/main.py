@@ -12248,8 +12248,18 @@ def _ready_to_publish_inputs(db: Session) -> tuple[dict, frozenset]:
     Ready to Publish and SLA At Risk. The load is ~700 queries on prod.
     Read-only: callers must not change what they get back."""
     import ready_to_publish_cache
-    return ready_to_publish_cache.get_or_build(
-        "inputs", lambda: (_load_ready_to_publish_inputs(db), frozenset(_test_order_senaite_ids())))
+
+    def _load() -> tuple[dict, frozenset]:
+        # Test ids first: that lookup opens its own session, and ``db`` holds
+        # no connection yet, so the load never needs two at once.
+        test_ids = frozenset(_test_order_senaite_ids())
+        return _load_ready_to_publish_inputs(db), test_ids
+
+    # Auth left a connection checked out on this session. Give it back before
+    # waiting on the build lock, or enough waiters would empty the pool and
+    # starve the one request that is loading.
+    db.rollback()
+    return ready_to_publish_cache.get_or_build("inputs", _load)
 
 
 def _build_ready_to_publish_payload(db: Session, include_test_orders: bool) -> dict:
