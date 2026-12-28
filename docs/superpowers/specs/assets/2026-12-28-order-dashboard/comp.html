@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Order Dashboard comp</title>
+<style>
+:root{color-scheme:dark;--bg:oklch(.145 0 0);--fg:oklch(.985 0 0);--card:oklch(.205 0 0);--muted:oklch(.269 0 0);--dim:oklch(.708 0 0);--line:oklch(1 0 0/10%);--red:#f87171;--amber:#fbbf24;--green:#34d399;--blue:#3b82f6;--bar:#52525b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 Inter,system-ui,"Segoe UI",sans-serif}
+main{max-width:1500px;margin:auto;padding:24px;display:grid;gap:20px}
+h1{font-size:24px;margin:0;letter-spacing:-.02em}h2{font-size:15px;margin:0}p{margin:0}.dim{color:var(--dim)}.sm{font-size:12px}
+.note{font-size:12px;color:var(--dim);border:1px dashed var(--line);border-radius:8px;padding:6px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;min-width:0}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.kpi{display:block;text-align:left;color:inherit;font:inherit}.kpi b{display:block;font-size:30px;line-height:1.15;margin:6px 0 2px;font-weight:650}
+button.kpi,.row{cursor:pointer}button.kpi:hover{border-color:oklch(1 0 0/25%)}
+.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;align-items:start}.stack{display:grid;gap:20px;min-width:0}
+.head{display:flex;justify-content:space-between;gap:12px;align-items:start;margin-bottom:12px}
+.link{background:none;border:0;color:var(--dim);font:inherit;font-size:12px;cursor:pointer;padding:4px 0;white-space:nowrap}.link:hover{color:var(--fg)}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}th{font-weight:500;color:var(--dim);font-size:12px;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:9px 8px;vertical-align:middle}.o td{border-top:1px solid var(--line);font-weight:600}.s td{padding:4px 8px 8px;color:var(--dim);font-size:13px}.s td:first-child{padding-left:24px}
+tbody tr:hover{background:oklch(1 0 0/4%)}.mono{font-family:ui-monospace,Consolas,monospace}.r{text-align:right}
+.sla{position:relative;display:inline-flex;gap:6px;align-items:center;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:500}.sla i{width:8px;height:8px;border-radius:50%;background:currentColor}.late{color:var(--red)}.risk{color:var(--amber)}
+.tip{display:none;position:absolute;right:0;top:22px;z-index:5;width:250px;background:#fafafa;color:#18181b;border-radius:8px;padding:12px;font:12px/1.6 ui-monospace,Consolas,monospace;white-space:normal;text-align:left;box-shadow:0 8px 30px #000a}
+.sla:hover .tip,.sla:focus .tip{display:block}.tip b{display:block;border-bottom:1px solid #0002;padding-bottom:5px;margin-bottom:5px}
+.chip{display:inline-block;border:1px solid var(--line);background:var(--muted);color:var(--fg);border-radius:6px;padding:1px 7px;font-size:12px;margin:1px 3px 1px 0}.chip.go{background:#064e3b;border-color:#065f46;color:#a7f3d0}
+.att{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.att:first-of-type{border-top:0}.att b{font-size:18px}
+.bars{display:flex;align-items:end;gap:6px;height:130px;border-bottom:1px solid var(--line);margin-top:8px}.b{flex:1;display:flex;flex-direction:column;justify-content:end;align-items:center;height:100%;font-size:11px;color:var(--dim)}.b i{width:100%;max-width:30px;background:var(--bar);border-radius:4px 4px 0 0;margin-top:3px}.b.now i{background:var(--blue)}.b.part i{background:repeating-linear-gradient(135deg,var(--blue) 0 4px,#1d4ed8 4px 8px)}
+.x{display:flex;gap:6px;margin-top:5px;font-size:11px;color:var(--dim)}.x span{flex:1;text-align:center}
+@media(max-width:1000px){.cols{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.kpis{grid-template-columns:1fr}main{padding:14px}}
+</style></head><body><main>
+<p class="note">Design comp. Every name and number is made up. Hover an SLA value to see the breakdown.</p>
+<header><h1>Order Dashboard</h1><p class="dim">What needs attention in the lab right now</p></header>
+<section class="kpis">
+<div class="card kpi"><span class="dim sm">Late</span><b class="late">5</b><span class="dim sm">samples past SLA</span></div>
+<div class="card kpi"><span class="dim sm">At risk</span><b class="risk">4</b><span class="dim sm">samples close to their SLA</span></div>
+<button class="card kpi"><span class="dim sm">Ready to publish &rsaquo;</span><b>11</b><span class="dim sm">plus 3 partial</span></button>
+<button class="card kpi"><span class="dim sm">On time, last 30 days &rsaquo;</span><b>71%</b><span class="sm"><span style="color:var(--green)">&#9650; 7 pts</span> <span class="dim">vs 64% the 30 days before</span></span></button>
+</section>
+<section class="cols"><div class="stack">
+<div class="card"><div class="head"><div><h2>SLA At Risk</h2><p class="dim sm">6 orders, 9 samples. Worst first.</p></div><button class="link">Open Order Status &rsaquo;</button></div>
+<div class="scroll"><table><thead><tr><th>Order / sample</th><th>Customer / waiting on</th><th class="r">SLA</th></tr></thead><tbody id="risk"></tbody></table></div></div>
+<div class="card"><div class="head"><div><h2>Recent orders</h2><p class="dim sm">Newest first, any status</p></div><button class="link">Order Explorer &rsaquo;</button></div>
+<div class="scroll"><table><thead><tr><th>Order</th><th>Email</th><th>Status</th><th class="r">Samples</th><th class="r">Placed</th></tr></thead><tbody id="recent"></tbody></table></div></div>
+</div><div class="stack">
+<div class="card"><h2>Needs attention</h2><div style="margin-top:8px">
+<div class="att row"><div><p>Failed orders</p><p class="dim sm">Did not reach the lab. Newest 200 orders checked.</p></div><b class="late">1</b></div>
+<div class="att row"><div><p>Failed scheduled publishes</p><p class="dim sm">COA was due out and did not send</p></div><b class="late">1</b></div>
+<div class="att"><div><p>On hold or waiting on customer</p><p class="dim sm">Not counted as late or at risk</p>
+<p class="sm" style="margin-top:8px"><span class="mono">P-9031</span> <span class="chip">On Hold</span> <span class="dim">Label mismatch</span></p>
+<p class="sm" style="margin-top:4px"><span class="mono">P-9018</span> <span class="chip">Waiting on Customer</span> <span class="dim">Confirm lot number</span></p></div><b>2</b></div></div></div>
+<div class="card"><h2>Orders, last 14 days</h2><p class="dim sm">12 today</p><div class="bars" id="d14"></div><div class="x"><span style="text-align:left">Dec 15</span><span style="text-align:right">Today</span></div></div>
+<div class="card"><h2>New customers by month</h2><p class="dim sm">First testing order. December is still in progress.</p><div class="bars" id="cust"></div><div class="x" id="custx"></div></div>
+</div></section></main>
+<script>
+const sla=(late,t,el)=>`<span class="sla ${late?'late':'risk'}" tabindex="0"><i></i>${t} ${late?'over':'left'}<span class="tip"><b>SLA breakdown</b>Tier: Standard<br>Target: 24bh (3bd)<br>Elapsed: ${el}<br>${late?'Over by':'Remaining'}: ${t}</span></span>`
+const chips=a=>a.map(c=>`<span class="chip ${c=='Ready to publish'?'go':''}">${c}</span>`).join('')
+const R=[['WP-9412','Example Labs A',1,'9.5bh','33.5bh',[['P-9002',['Sterility PCR'],1,'9.5bh','33.5bh'],['P-9003',['Ready to publish'],1,'9.5bh','33.5bh']]],
+['WP-9420','Example Labs B',1,'4.2bh','28.2bh',[['P-9010',['Endotoxin','Sterility PCR'],1,'4.2bh','28.2bh']]],
+['WP-9388','Example Labs C',1,'1.6bh','25.6bh',[['P-8977',['Purity','Quantity'],1,'1.6bh','25.6bh'],['P-8978',['Purity'],1,'1.6bh','25.6bh']]],
+['WP-9431','Example Labs D',0,'1.1bh','22.9bh',[['P-9022',['Endotoxin'],0,'1.1bh','22.9bh']]],
+['WP-9433','Example Labs E',0,'2.4bh','21.6bh',[['P-9025',['Identity','Purity','Quantity'],0,'2.4bh','21.6bh'],['P-9026',['Ready to publish'],0,'2.4bh','21.6bh']]],
+['WP-9437','Example Labs F',0,'3.9bh','20.1bh',[['P-9029',['Heavy metals'],0,'3.9bh','20.1bh']]]]
+risk.innerHTML=R.map(([o,c,l,t,e,s])=>`<tr class="o row"><td class="mono">${o}</td><td>${c}</td><td class="r">${sla(l,t,e)}</td></tr>`+s.map(([p,w,l,t,e])=>`<tr class="s row"><td class="mono">${p}</td><td>${chips(w)}</td><td class="r">${sla(l,t,e)}</td></tr>`).join('')).join('')
+recent.innerHTML=[['WP-9450','a@example.com','accepted','0/2','20 min ago'],['WP-9449','b@example.com','accepted','0/1','1 h ago'],['WP-9448','c@example.com','failed','0/3','2 h ago'],['WP-9447','d@example.com','accepted','0/4','3 h ago'],['WP-9446','e@example.com','accepted','1/1','Yesterday']].map(r=>`<tr class="o row" style="font-weight:400"><td class="mono">${r[0]}</td><td style="font-weight:400">${r[1]}</td><td><span class="chip" ${r[2]=='failed'?'style="background:#7f1d1d"':''}>${r[2]}</span></td><td class="r" style="font-weight:400">${r[3]}</td><td class="r dim" style="font-weight:400">${r[4]}</td></tr>`).join('')
+const bars=(el,v,cls)=>el.innerHTML=v.map((n,i)=>`<div class="b ${i==v.length-1?cls:''}" title="${n}">${v.length<8||i==v.length-1?n:''}<i style="height:${n/Math.max(...v)*82}%"></i></div>`).join('')
+bars(d14,[14,17,15,19,13,6,5,16,18,11,4,7,6,12],'now');bars(cust,[42,51,58,66,61,38],'part')
+custx.innerHTML=['Jul','Aug','Sep','Oct','Nov','Dec'].map(m=>`<span>${m}</span>`).join('')
+</script></body></html>
