@@ -127,6 +127,47 @@ def test_summary_and_report_share_one_build(monkeypatch):
     assert len(built) == 1
 
 
+def test_waiters_do_not_drain_the_connection_pool(monkeypatch):
+    """More requests than pooled connections, all missing the cache at once:
+    the one that loads must still get its connections."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import QueuePool
+    engine = create_engine("sqlite://", poolclass=QueuePool, pool_size=2, max_overflow=0, pool_timeout=2,
+                           connect_args={"check_same_thread": False})
+    Session = sessionmaker(engine)
+    ready = threading.Barrier(2)
+    loads, out, errors = [], [], []
+
+    def _ids():
+        with Session() as s:
+            s.execute(text("select 1"))
+        return {"P-9"}
+
+    def _load(db):
+        db.execute(text("select 1"))
+        loads.append(1)
+        return {}
+    monkeypatch.setattr(main_module, "_test_order_senaite_ids", _ids)
+    monkeypatch.setattr(main_module, "_load_ready_to_publish_inputs", _load)
+
+    def _request():
+        try:
+            with Session() as db:
+                db.execute(text("select 1"))  # what auth does
+                ready.wait(5)                 # both pooled connections are now out
+                out.append(main_module._ready_to_publish_inputs(db))
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    ts = [threading.Thread(target=_request, daemon=True) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(10)
+    assert errors == [] and len(loads) == 1
+    assert out == [({}, frozenset({"P-9"}))] * 2
+
+
 def test_publish_clears_the_cache(monkeypatch):
     built = []
     _use(monkeypatch, built)
