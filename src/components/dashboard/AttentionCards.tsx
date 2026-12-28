@@ -80,12 +80,14 @@ export function KpiRow({
 }) {
   const navigateTo = useUIStore(state => state.navigateTo)
   const publish = useReadyToPublishCount()
-  // A 30 day rate barely moves, so this one refreshes every five minutes.
+  // A 30 day rate barely moves, and the report takes the server
+  // seconds to build, so every open tab asks for it only twice an hour.
   const perf = useQuery({
     queryKey: ['reports', 'sla-performance', {}],
     queryFn: () => getSlaPerformance(),
-    staleTime: 60_000,
-    refetchInterval: 300_000,
+    staleTime: 1_800_000,
+    gcTime: 1_800_000,
+    refetchInterval: 1_800_000,
   })
   const last = perf.data?.kpi.last30
   const prior = perf.data?.kpi.prev30

@@ -82,8 +82,8 @@ position of its worst sample.
 - `backend/sla_at_risk.py` (new, pure): turns those rows plus the Waiting on
   Customer flags into `rows`, `old`, `parked` and `totals`.
 - `GET /reports/sla-at-risk` in `backend/main.py`: signed-in users, plain `def`,
-  60 second cache in the existing `ready_to_publish_cache`, so any publish clears
-  it. Failure returns 503 like its siblings.
+  the loaded inputs are cached for 60 seconds and shared with Ready to Publish, so
+  the page adds no second load. Any publish clears them. Failure returns 503 like its siblings.
 
 `totals`: `late`, `at_risk`, `orders`, `old`, `parked`.
 
@@ -91,7 +91,8 @@ position of its worst sample.
 
 `OrderDashboard.tsx` becomes the page shell; each section is its own component
 under `src/components/dashboard/`. Every section loads and fails on its own, so one
-broken source never blanks the page. Polling is every 60 seconds.
+broken source never blanks the page. Polling is every 60 seconds, except On time and New customers (30 minutes), whose
+reports take seconds to build.
 
 | Section | Source |
 |---|---|
