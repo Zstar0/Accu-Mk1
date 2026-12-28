@@ -62,7 +62,9 @@ export function WaitingOn({ row }: { row: SlaAtRiskRow }) {
               +{rest.length}
             </Badge>
           </TooltipTrigger>
-          <TooltipContent className="text-xs">{rest.join(', ')}</TooltipContent>
+          <TooltipContent className="max-w-xs text-xs">
+            {rest.join(', ')}
+          </TooltipContent>
         </Tooltip>
       )}
     </span>
