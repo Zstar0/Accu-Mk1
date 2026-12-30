@@ -27,6 +27,9 @@ _OPEN = tuple(level for level in LEVELS if level not in RESTRICTED)
 LAB_FREE_ENTITY_TYPES = frozenset({"document"})
 LAB_TIE_REFUSED = ("A private or group task can't be tied to a sample, order or worksheet. "
                    "Change it to Lab team first.")
+# Anchors only: an unanchored `everyone` task may still link a lab item.
+LAB_ANCHOR_TEAM_ONLY = ("A task tied to a sample, order or worksheet is always visible "
+                        "to the lab team.")
 
 
 def is_lab_free(db: Session, entity_type: Optional[str]) -> bool:

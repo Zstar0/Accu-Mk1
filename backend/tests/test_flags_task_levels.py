@@ -43,10 +43,21 @@ def test_private_unanchored_and_document_tasks_are_allowed(db):
     assert d.visibility == "private"
 
 
-def test_open_levels_may_sit_on_a_sample(db):
-    for level in ("team", "everyone"):
-        f = _new(db, _user(1), entity_type="sample", entity_id="P-1", visibility=level)
-        assert f.visibility == level
+def test_a_task_on_a_sample_is_always_team(db):
+    on_sample = {"entity_type": "sample", "entity_id": "P-1"}
+    with pytest.raises(BadRequestError) as e:
+        _new(db, _user(1), visibility="everyone", **on_sample)
+    assert str(e.value) == ("A task tied to a sample, order or worksheet is always visible "
+                            "to the lab team.") == visibility.LAB_ANCHOR_TEAM_ONLY
+    assert _count(db) == 0
+    assert _new(db, _user(1), visibility="team", **on_sample).visibility == "team"
+
+
+def test_an_unanchored_everyone_task_may_link_a_sample(db):
+    f = _new(db, _user(1), visibility="everyone")
+    link = service.add_entity_link(db, user=_user(1), flag_id=f.id,
+                                   entity_type="sample", entity_id="P-1")
+    assert (link.entity_type, link.entity_id) == ("sample", "P-1")
 
 
 def test_unknown_level_is_refused(db):

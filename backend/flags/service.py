@@ -197,8 +197,9 @@ def _check_level(db: Session, user, level: str, group_id: Optional[int], entity_
         raise BadRequestError("agents create Lab team tasks only")
     if level != "group" and group_id is not None:
         raise BadRequestError("group_id needs visibility 'group'")
-    if level in visibility.RESTRICTED and not visibility.is_lab_free(db, entity_type):
-        raise BadRequestError(visibility.LAB_TIE_REFUSED)
+    if level != "team" and not visibility.is_lab_free(db, entity_type):
+        raise BadRequestError(visibility.LAB_TIE_REFUSED if level in visibility.RESTRICTED
+                              else visibility.LAB_ANCHOR_TEAM_ONLY)
     if level == "group":
         if group_id is None:
             raise BadRequestError("visibility 'group' needs a group_id")
