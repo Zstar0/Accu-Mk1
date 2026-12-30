@@ -48,7 +48,7 @@ LIVE_LINE_STATES = frozenset({"verified", "published"})
 # The report must apply the same rule or a sample with one rejected extra
 # analyte (PB-0474 and six others on prod, 2026-09-11) never appears.
 DEAD_LINE_STATES = frozenset({"retracted", "rejected", "cancelled"})
-OPEN_FLAG_STATUSES = frozenset({"open", "in_progress", "blocked"})
+OPEN_FLAG_STATUSES = frozenset({"open", "in_progress", "blocked", "review"})
 READY_FULL = "flag_ready"
 READY_PARTIAL = "flag_partial"
 ALL_VERIFIED = "all_verified"

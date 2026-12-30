@@ -40,7 +40,7 @@ class FlagFlag(Base):
     due_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
     # Task visibility. group_id is a host group id: plain INTEGER, no FK.
     visibility: Mapped[str] = mapped_column(Text, nullable=False, default="team",
-                                            server_default="team", index=True)
+                                            server_default="team")
     group_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
     ai_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     ai_requested_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

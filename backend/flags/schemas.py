@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # `type` is now a DB-managed flag-type slug (Plan 5), validated server-side
 # against flag_types — so it is a free string on the wire, not a closed Literal.
-FlagStatus = Literal["open", "in_progress", "blocked", "resolved", "closed"]
+FlagStatus = Literal["open", "in_progress", "blocked", "review", "resolved", "closed"]
 FlagTab = Literal["assigned", "raised", "watching", "all_open"]
 
 

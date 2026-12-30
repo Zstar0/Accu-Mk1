@@ -15,21 +15,23 @@ FLAG_TYPES: dict[str, dict] = {
     "ready_for_verification":{"kind": "signal", "label": "Ready for Verification","color": "#22c55e", "blocking": False},
 }
 
-STATUSES = ["open", "in_progress", "blocked", "resolved", "closed"]
+STATUSES = ["open", "in_progress", "blocked", "review", "resolved", "closed"]
 
 # The active/open states — a flag in any of these still wants attention and is
 # counted toward open totals. Centralized so list/summary/reopen agree (Plan 5
-# added `blocked`).
-OPEN_STATES = ("open", "in_progress", "blocked")
+# added `blocked`, the task workspace added `review`).
+OPEN_STATES = ("open", "in_progress", "blocked", "review")
 
 # Lifecycle. Forward flow plus reopen from resolved/closed. open->closed and
 # open->resolved are allowed (a flag can be resolved/closed directly). `blocked`
 # is an active state reachable from any open state and itself reopenable
-# (Plan 5): Open → In Progress ⇄ Blocked → Resolved → Closed.
+# (Plan 5). `review` is an active state waiting on a person: reachable from the
+# other open states, never straight from resolved/closed.
 LEGAL_TRANSITIONS: dict[str, set[str]] = {
-    "open":        {"in_progress", "blocked", "resolved", "closed"},
-    "in_progress": {"blocked", "resolved", "closed", "open"},
-    "blocked":     {"open", "in_progress", "resolved", "closed"},
+    "open":        {"in_progress", "blocked", "review", "resolved", "closed"},
+    "in_progress": {"blocked", "review", "resolved", "closed", "open"},
+    "blocked":     {"open", "in_progress", "review", "resolved", "closed"},
+    "review":      {"open", "in_progress", "blocked", "resolved", "closed"},
     "resolved":    {"closed", "open", "in_progress", "blocked"},
     "closed":      {"open", "in_progress", "blocked"},
 }

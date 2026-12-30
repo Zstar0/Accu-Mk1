@@ -26,6 +26,7 @@ def make_db():
     from flags import seams, types_service
     saved_registry = dict(seams._REGISTRY)
     saved_resolver = seams._MEMBERSHIP_RESOLVER
+    saved_sink = seams.EVENT_SINK
     seams.set_event_sink(seams.InMemoryEventSink())
     for entity_type in ("sample", "sub_sample", "document"):
         seams.register_entity(entity_type,
@@ -46,6 +47,7 @@ def make_db():
         seams._REGISTRY.clear()
         seams._REGISTRY.update(saved_registry)
         seams.set_membership_resolver(saved_resolver)
+        seams.set_event_sink(saved_sink)
 
 
 def _person(id, role):

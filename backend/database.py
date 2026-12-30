@@ -1276,7 +1276,7 @@ def _run_migrations():
             type         TEXT NOT NULL,
             status       TEXT NOT NULL DEFAULT 'open'
                          CONSTRAINT flag_flags_status_check
-                         CHECK (status IN ('open','in_progress','resolved','closed')),
+                         CHECK (status IN ('open','in_progress','blocked','review','resolved','closed')),
             title        TEXT NOT NULL,
             created_by   INTEGER NOT NULL,
             assignee_id  INTEGER,
@@ -1411,6 +1411,16 @@ def _run_migrations():
             DROP CONSTRAINT IF EXISTS flag_flags_status_check,
             ADD CONSTRAINT flag_flags_status_check
                 CHECK (status IN ('open','in_progress','blocked','resolved','closed'))
+        """,
+        # Admit 'review'. Postgres rejects it until the CHECK is extended, and the
+        # SQLite tests cannot catch that. Runs after the statement above, which
+        # logs migration_skipped on each boot once a row is in review (harmless:
+        # DROP+ADD is one atomic statement, so this constraint survives).
+        """
+        ALTER TABLE flag_flags
+            DROP CONSTRAINT IF EXISTS flag_flags_status_check,
+            ADD CONSTRAINT flag_flags_status_check
+                CHECK (status IN ('open','in_progress','blocked','review','resolved','closed'))
         """,
         # Flag activity feed: keyset scan on (created_at, id) newest-first
         "CREATE INDEX IF NOT EXISTS ix_flag_events_created_at_id ON flag_events (created_at DESC, id DESC)",

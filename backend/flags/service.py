@@ -98,6 +98,8 @@ def _flag_summary(flag) -> dict:
         "id": flag.id, "title": flag.title, "type": flag.type, "kind": flag.kind,
         "status": flag.status, "entity_type": flag.entity_type, "entity_id": flag.entity_id,
         "assignee_id": flag.assignee_id, "created_by": flag.created_by,
+        "needs_from_you": flag.needs_from_you, "visibility": flag.visibility,
+        "group_id": flag.group_id,
     }
 
 
@@ -928,6 +930,9 @@ def change_status(db: Session, *, user, flag_id, to_status, commit: bool = True)
     elif to_status in catalog.OPEN_STATES:
         flag.resolved_at = None
         flag.resolved_by = None
+    # Before _audit: it snapshots the flag into the event.
+    if from_status == "review" and to_status != "review":
+        flag.needs_from_you = None
     _audit(db, flag, actor_id, "status_changed", from_value=from_status, to_value=to_status)
     _commit_and_emit(db, commit=commit)
     db.refresh(flag)
