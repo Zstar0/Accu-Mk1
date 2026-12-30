@@ -59,6 +59,15 @@ describe('tasks tabs', () => {
     expect(
       withAi.keep?.(flag({ status: 'review', ai_requested_at: asked }))
     ).toBe(false)
+    expect(withAi.keep?.(flag({}))).toBe(false)
+
+    const waiting = tabQuery('waiting')
+    expect(waiting.keep?.(flag({ status: 'review' }))).toBe(true)
+    expect(
+      waiting.keep?.(flag({ status: 'review', ai_requested_at: asked }))
+    ).toBe(true)
+    expect(waiting.keep?.(flag({}))).toBe(false)
+    expect(waiting.keep?.(flag({ ai_requested_at: asked }))).toBe(false)
   })
 
   it('an unread task lights only the tab that lists it', () => {

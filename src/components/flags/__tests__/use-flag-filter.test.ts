@@ -15,6 +15,12 @@ describe('useFlagFilter', () => {
     expect(defaultFlagFilter('all_open').status).toBe('all')
   })
 
+  it('counts the Tasks page tabs that split my own tasks as personal', () => {
+    for (const tab of ['waiting', 'todo', 'with_ai'])
+      expect(defaultFlagFilter(tab).status).toBe('all_open')
+    expect(defaultFlagFilter('my_groups').status).toBe('all')
+  })
+
   it('persists per tab and restores', () => {
     const { result, rerender } = renderHook(({ tab }) => useFlagFilter(tab), {
       initialProps: { tab: 'raised' },

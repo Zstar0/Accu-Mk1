@@ -48,10 +48,28 @@ export async function apiFetch<T>(
   }
   const response = await fetch(`${API_BASE_URL()}${path}`, { ...init, headers })
   if (!response.ok) {
-    throw new Error(`${init.method ?? 'GET'} ${path} failed: ${response.status}`)
+    // Callers match on the message text, so the server's reason rides beside it.
+    let detail: unknown
+    try {
+      detail = ((await response.json()) as { detail?: unknown } | null)?.detail
+    } catch {
+      /* not json */
+    }
+    throw Object.assign(
+      new Error(`${init.method ?? 'GET'} ${path} failed: ${response.status}`),
+      { detail }
+    )
   }
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
+}
+
+/** What to show a person when an `apiFetch` call fails: the server's reason if
+ *  it gave one in words, else the error's own message. */
+export function apiErrorMessage(e: unknown): string {
+  const detail = (e as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string' && detail) return detail
+  return e instanceof Error ? e.message : String(e)
 }
 
 // --- Types ---

@@ -20,6 +20,7 @@ vi.mock('@/services/flag-types', () => ({
   }),
   // RaiseFlagButton (rendered for the unflagged indicator) reads the catalog.
   useFlagTypes: () => ({ data: [] }),
+  useFlagEntityTypes: () => ({ data: [] }),
 }))
 
 const EMPTY: FlagRollup = {

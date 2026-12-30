@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import {
   Popover,
@@ -16,12 +16,22 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { apiErrorMessage } from '@/lib/api'
+import type { FlagVisibility } from '@/lib/flags-api'
 import { notifications } from '@/lib/notifications'
 import { useCreateFlag } from '@/hooks/use-flags'
 import { useFlagTypes } from '@/services/flag-types'
 import { useItemKinds, BUILTIN_ITEM_KINDS } from '@/services/item-kinds'
 import { useFlagUsers, nameForUser } from '@/components/flags/flag-users'
 import { entityLabel } from '@/components/flags/flag-entity'
+import { VisibilitySelect } from '@/components/flags/VisibilitySelect'
+import { useLabAnchored } from '@/components/flags/use-lab-anchored'
+
+const TEAM_LEVEL: { visibility: FlagVisibility; groupId: number | null } = {
+  visibility: 'team',
+  groupId: null,
+}
 
 /**
  * Raise-flag compose. Prop-driven so any entity surface can drop it in with a
@@ -98,6 +108,11 @@ export function RaiseFlagButton({
   )
   // Optional deadline as a native date string ('YYYY-MM-DD').
   const [due, setDue] = useState('')
+  const [level, setLevel] = useState(TEAM_LEVEL)
+  // `Group` is on screen but `level` still holds the previous choice.
+  const [pickingGroup, setPickingGroup] = useState(false)
+  const [aiRequested, setAiRequested] = useState(false)
+  const aiSwitchId = useId()
 
   // The chosen candidate (order scope), defaulting to the first.
   const selectedCandidate = hasCandidates
@@ -119,6 +134,9 @@ export function RaiseFlagButton({
     setCandidateId(candidates?.[0]?.entityId ?? '')
     setAnchor(presetEntity ? 'item' : 'kind:general_task')
     setDue('')
+    setLevel(TEAM_LEVEL)
+    setPickingGroup(false)
+    setAiRequested(false)
   }
 
   const resolvedEntityType: string | null = isKind
@@ -135,6 +153,13 @@ export function RaiseFlagButton({
       : selectedCandidate
         ? selectedCandidate.entityId
         : entityIdInput.trim()
+
+  // A lab item only takes the lab team, however the anchor came to be one.
+  const labAnchored = useLabAnchored(resolvedEntityType)
+  if (labAnchored && (level.visibility !== 'team' || pickingGroup)) {
+    setLevel(TEAM_LEVEL)
+    setPickingGroup(false)
+  }
 
   // Only types active AND allowed for this anchor, ordered by sort_order (the
   // backend returns them ordered). A kind slug joins the scoping vocabulary, so
@@ -158,6 +183,7 @@ export function RaiseFlagButton({
   const canSubmit =
     title.trim().length > 0 &&
     (isKind || (resolvedEntityId != null && resolvedEntityId.length > 0)) &&
+    !pickingGroup &&
     !create.isPending
 
   const submit = () => {
@@ -172,6 +198,9 @@ export function RaiseFlagButton({
         first_comment: firstComment.trim() || null,
         // 5pm local = end-of-workday semantics for a date-only picker.
         due_at: due ? new Date(`${due}T17:00:00`).toISOString() : null,
+        visibility: level.visibility,
+        group_id: level.groupId,
+        ai_requested: aiRequested,
       },
       {
         onSuccess: () => {
@@ -181,7 +210,7 @@ export function RaiseFlagButton({
         onError: err =>
           notifications.error(
             'Could not raise flag',
-            err instanceof Error ? err.message : undefined
+            apiErrorMessage(err)
           ),
       }
     )
@@ -383,6 +412,32 @@ export function RaiseFlagButton({
               ))}
             </SelectContent>
           </Select>
+        </div>
+
+        <div className="space-y-1">
+          <Label className="text-xs">Who can see it</Label>
+          <VisibilitySelect
+            // Remounts on a flip so a half-made Group choice does not survive it.
+            key={String(labAnchored)}
+            value={level.visibility}
+            groupId={level.groupId}
+            onChange={(visibility, groupId) =>
+              setLevel({ visibility, groupId })
+            }
+            onPickingGroup={setPickingGroup}
+            labAnchored={labAnchored}
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Switch
+            id={aiSwitchId}
+            checked={aiRequested}
+            onCheckedChange={setAiRequested}
+          />
+          <Label htmlFor={aiSwitchId} className="text-xs">
+            AI do it
+          </Label>
         </div>
 
         <div className="space-y-1">

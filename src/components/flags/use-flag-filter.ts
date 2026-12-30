@@ -11,7 +11,16 @@ import {
 } from '@/components/flags/flag-filter'
 
 const KEY = (scope: string, tab: string) => `${scope}:filter:${tab}`
-const PERSONAL_TABS = new Set(['assigned', 'raised', 'watching'])
+// `assigned` is the flyout's; `waiting`, `todo` and `with_ai` split it on the
+// Tasks page.
+const PERSONAL_TABS = new Set([
+  'assigned',
+  'waiting',
+  'todo',
+  'with_ai',
+  'raised',
+  'watching',
+])
 
 export function defaultFlagFilter(tab: string): FlagFilterState {
   return {
