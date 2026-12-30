@@ -13,7 +13,7 @@ from typing import Optional
 from sqlalchemy import and_, event, or_, select
 from sqlalchemy.orm import Session
 
-from flags import catalog, permissions, seams, types_service
+from flags import catalog, permissions, seams, types_service, visibility
 from flags.errors import BadRequestError, NotFoundError, PermissionDeniedError
 from flags.models import (
     FlagAttachment, FlagComment, FlagCommentReaction, FlagEntityLink, FlagEvent,
@@ -254,10 +254,13 @@ def get_flag(db: Session, flag_id: int) -> FlagFlag:
 
 def get_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
     """The point-read gate (spec §6.3). Same NotFoundError text as a missing flag, so a
-    caller cannot tell "hidden" from "absent". Unanchored flags are visible to all staff."""
+    caller cannot tell "hidden" from "absent". The anchor and the task's own level must
+    both allow it."""
     flag = get_flag(db, flag_id)
     if flag.entity_type is not None and not seams.can_view_entity(
             db, user, flag.entity_type, flag.entity_id):
+        raise NotFoundError(f"flag {flag_id} not found")
+    if not visibility.can_see(db, user, flag):
         raise NotFoundError(f"flag {flag_id} not found")
     return flag
 
@@ -284,14 +287,7 @@ def _valid_user_ids(db: Session, ids) -> list[int]:
     return [i for i in uniq if i in present]
 
 
-def _relevant_flag_ids(user_id: int):
-    """Flags the user is the assignee/creator/participant of (a Select of ids)."""
-    return select(FlagFlag.id).where(or_(
-        FlagFlag.assignee_id == user_id,
-        FlagFlag.created_by == user_id,
-        FlagFlag.id.in_(select(FlagParticipant.flag_id)
-                        .where(FlagParticipant.user_id == user_id)),
-    ))
+_relevant_flag_ids = visibility.member_flag_ids
 
 
 def list_flags(db: Session, *, user_id: int, tab: str, status: Optional[str] = None,

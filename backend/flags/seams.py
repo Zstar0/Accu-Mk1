@@ -233,13 +233,15 @@ def is_view_scoped(entity_type) -> bool:
 
 
 def visibility_clause(db: Session, user):
-    """SQL predicate over FlagFlag: for every registered type that scopes visibility,
-    (entity_type IS NULL) OR (entity_type != T) OR (entity_id IN <visible ids>). Types
-    without the seam add nothing; unanchored general tasks always pass. A closure that
-    raises hides that whole type (fail closed). Slice 2 adds this to every list query."""
-    from sqlalchemy import and_, or_, true
+    """SQL predicate over FlagFlag: the task's own level (flags.visibility.clause) AND, for
+    every registered type that scopes visibility, (entity_type IS NULL) OR
+    (entity_type != T) OR (entity_id IN <visible ids>). Types without the seam add
+    nothing. A closure that raises hides that whole type (fail closed). Slice 2 adds this
+    to every list query."""
+    from sqlalchemy import and_, or_
+    from flags import visibility  # lazy: visibility imports this module
     from flags.models import FlagFlag
-    clauses = []
+    clauses = [visibility.clause(db, user)]
     for spec in list(_REGISTRY.values()):
         if spec.visible_entity_ids is None:
             continue
@@ -252,7 +254,7 @@ def visibility_clause(db: Session, user):
         if sub is None:
             continue
         clauses.append(or_(not_this_type, FlagFlag.entity_id.in_(sub)))
-    return and_(*clauses) if clauses else true()
+    return and_(*clauses)
 
 
 def resolve_audience(db: Session, entity_type, entity_id) -> Optional[dict]:

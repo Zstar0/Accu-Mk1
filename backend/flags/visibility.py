@@ -1,0 +1,64 @@
+"""Who may see a task, by its visibility level.
+
+One rule, in two forms that must agree: `clause` (SQL, for lists) and `can_see`
+(one flag). `team` and `everyone` are open to every viewer. Anything else is seen by
+the people on the task, plus the group's members for `group`. An admin role grants
+nothing. Callers reach this through seams.visibility_clause and
+service.get_visible_flag, which also apply the anchor's own visibility.
+"""
+from __future__ import annotations
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import Session
+
+from flags import seams
+from flags.models import FlagFlag, FlagParticipant
+
+LEVELS = ("private", "group", "team", "everyone")
+RESTRICTED = ("private", "group")
+# An allow list: a level this module does not know stays hidden.
+_OPEN = tuple(level for level in LEVELS if level not in RESTRICTED)
+
+
+def member_flag_ids(user_id: int):
+    """Flags the user is the assignee/creator/participant of (a Select of ids)."""
+    return select(FlagFlag.id).where(or_(
+        FlagFlag.assignee_id == user_id,
+        FlagFlag.created_by == user_id,
+        FlagFlag.id.in_(select(FlagParticipant.flag_id)
+                        .where(FlagParticipant.user_id == user_id)),
+    ))
+
+
+def on_task_user_ids(db: Session, flag: FlagFlag) -> list[int]:
+    """Creator, assignee and participants of one flag, as sorted unique ids."""
+    ids = set(db.execute(select(FlagParticipant.user_id)
+                         .where(FlagParticipant.flag_id == flag.id)).scalars())
+    ids.update((flag.created_by, flag.assignee_id))
+    return sorted(ids - {None})
+
+
+def clause(db: Session, user):
+    """SQL predicate over FlagFlag, the list form of `can_see`."""
+    is_open = FlagFlag.visibility.in_(_OPEN)
+    uid = getattr(user, "id", None)
+    if uid is None:  # or "assignee_id IS NULL" would match every unassigned task
+        return is_open
+    group_ids, _ = seams.resolve_membership(db, user)
+    return or_(
+        is_open,
+        FlagFlag.id.in_(member_flag_ids(uid)),
+        and_(FlagFlag.visibility == "group", FlagFlag.group_id.in_(group_ids)),
+    )
+
+
+def can_see(db: Session, user, flag: FlagFlag) -> bool:
+    """Point form of `clause`."""
+    if flag.visibility in _OPEN:
+        return True
+    uid = getattr(user, "id", None)
+    if uid is None:
+        return False
+    if uid in on_task_user_ids(db, flag):
+        return True
+    return flag.visibility == "group" and flag.group_id in seams.resolve_membership(db, user)[0]
