@@ -198,21 +198,24 @@ def _frame(event: dict) -> str:
     return frame + f"event: {payload['event_type']}\ndata: {json.dumps(payload)}\n\n"
 
 
-MEMBERSHIP_REFRESH_SECONDS = 60
+# With the 15 second keepalive wake, a removed member loses group events within 60 seconds.
+MEMBERSHIP_REFRESH_SECONDS = 45
 
 
-def _current_membership(user_id) -> tuple[frozenset, bool]:
-    """(group ids, is_admin) for an open stream, read again from the database. Sync: call it
-    through asyncio.to_thread. A missing user or a failed read grants nothing; the next
-    refresh restores it."""
+def _current_membership(user_id) -> Optional[tuple[frozenset, bool]]:
+    """(group ids, is_admin) for an open stream, read again from the database. None when the
+    account is missing or inactive. A failed read grants nothing and leaves the next refresh to
+    restore it. Sync: call it through asyncio.to_thread."""
     try:
         db = SessionLocal()
         try:
             user = seams.load_user(db, user_id)
-            return (frozenset(), False) if user is None else seams.resolve_membership(db, user)
+            if user is None or not user.is_active:
+                return None
+            return seams.resolve_membership(db, user)
         finally:
             db.close()
-    except Exception:  # noqa: BLE001 : a failed read must not end the stream
+    except Exception:  # noqa: BLE001 : a database error must not disconnect everyone
         logger.warning("flags.stream_membership_refresh_failed user_id=%s", user_id, exc_info=True)
         return frozenset(), False
 
@@ -233,16 +236,22 @@ async def stream(request: Request, db: Session = Depends(get_db), user=Depends(g
             while True:
                 if await request.is_disconnected():
                     break
-                # Every pass, not only on a keepalive: a busy stream never times out.
-                if time.monotonic() >= refresh_at:
-                    sub.refresh(*await asyncio.to_thread(_current_membership, user_id))
-                    refresh_at = time.monotonic() + MEMBERSHIP_REFRESH_SECONDS
                 try:
                     event = await asyncio.wait_for(sub.get(), timeout=15.0)
                 except asyncio.TimeoutError:
+                    event = None
+                # Refresh first, then check, then write: the event may have been queued
+                # under a membership this user has since lost.
+                if time.monotonic() >= refresh_at:
+                    membership = await asyncio.to_thread(_current_membership, user_id)
+                    if membership is None:
+                        break                 # account gone or deactivated: end the stream
+                    sub.refresh(*membership)
+                    refresh_at = time.monotonic() + MEMBERSHIP_REFRESH_SECONDS
+                if event is None:
                     yield ": keepalive\n\n"
-                    continue
-                yield _frame(event)
+                elif BUS._visible_to(sub, event):
+                    yield _frame(event)
         finally:
             sub.close()
 

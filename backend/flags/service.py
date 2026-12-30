@@ -104,11 +104,13 @@ def _flag_summary(flag) -> dict:
 
 
 def _audience(db, flag) -> Optional[dict]:
-    """Live-event audience: the task's own level, else its anchor's."""
-    restricted = visibility.audience(db, flag)
-    if restricted is not None:
-        return restricted
-    return seams.resolve_audience(db, flag.entity_type, flag.entity_id)
+    """Live-event audience. Both the task's own level and its anchor must allow a reader,
+    as in get_visible_flag, so a limited task carries a limited anchor's audience as "and"."""
+    own = visibility.audience(db, flag)
+    anchor = seams.resolve_audience(db, flag.entity_type, flag.entity_id)
+    if own is None:
+        return anchor
+    return own if anchor is None else {**own, "and": anchor}
 
 
 def _audit(db, flag, actor_id, event_type, *, from_value=None, to_value=None, details=None):

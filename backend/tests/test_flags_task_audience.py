@@ -11,7 +11,8 @@ from flags.bus import FlagEventBus, Subscription
 from flags.models import FlagFlag
 from slack_notify import planner
 from tests.flags_workspace_support import (
-    GROUPS, make_db, _agent, _group, _private, _raise_general, _user,
+    GLOBAL_TYPE, GROUPS, make_db, _agent, _group, _private, _raise_general, _user,
+    _with_visibility,
 )
 
 
@@ -198,30 +199,34 @@ def test_the_membership_lookup_reads_the_user_again_and_closes(monkeypatch):
     assert [c for c, _ in calls] == ["open", "close"]
 
 
-def test_a_missing_user_or_a_failed_lookup_grants_nothing(monkeypatch):
+def _raises(db, uid):
+    raise RuntimeError("db down")
+
+
+def _inactive(db, uid):
+    return SimpleNamespace(id=uid, role="admin", is_active=False)
+
+
+@pytest.mark.parametrize("load_user", [lambda db, uid: None, _inactive])
+def test_a_missing_or_deactivated_account_has_no_membership(monkeypatch, load_user):
     from flags import routes
-    resolver = lambda db, u: (frozenset({7}), True)  # noqa: E731
-    calls = _stub_lookup(monkeypatch, lambda db, uid: None, resolver)
-    assert routes._current_membership(4) == (frozenset(), False)
-
-    def boom(db, uid):
-        raise RuntimeError("db down")
-    monkeypatch.setattr(seams, "load_user", boom)
-    assert routes._current_membership(4) == (frozenset(), False)
-    assert [c for c, _ in calls] == ["open", "close"] * 2
+    calls = _stub_lookup(monkeypatch, load_user, lambda db, u: (frozenset({7}), True))
+    assert routes._current_membership(4) is None
+    assert [c for c, _ in calls] == ["open", "close"]
 
 
-def test_the_stream_refreshes_membership_off_the_event_loop(monkeypatch):
+def test_a_failed_lookup_grants_nothing_and_logs_once(monkeypatch, caplog):
     from flags import routes
-    calls = _stub_lookup(monkeypatch, lambda db, uid: _user(uid),
-                         lambda db, u: (frozenset({7}), False))
-    monkeypatch.setattr(routes, "MEMBERSHIP_REFRESH_SECONDS", 0)
-    ev = {"event_type": "raised", "flag_id": 1,
-          "audience": {"groups": [7], "users": [], "strict": True}}
+    calls = _stub_lookup(monkeypatch, _raises, lambda db, u: (frozenset({7}), True))
+    assert routes._current_membership(4) == (frozenset(), False)
+    assert [c for c, _ in calls] == ["open", "close"]
+    assert [r.levelname for r in caplog.records if r.name == routes.logger.name] == ["WARNING"]
+
+
+def test_an_event_queued_before_a_removal_is_not_sent_after_it():
+    from flags import routes
 
     async def scenario():
-        monkeypatch.setattr(flag_bus.BUS, "_loop", asyncio.get_running_loop())
-
         async def connected():
             return False
 
@@ -229,15 +234,180 @@ def test_the_stream_refreshes_membership_off_the_event_loop(monkeypatch):
         gen = resp.body_iterator
         try:
             assert await gen.__anext__() == ": connected\n\n"
-            pending = asyncio.ensure_future(gen.__anext__())
-            while not any(c == "close" for c, _ in calls):
-                await asyncio.sleep(0.01)
-            await asyncio.sleep(0.05)               # let the loop apply the refresh
-            flag_bus.BUS.publish(ev)
-            assert "event: raised" in await asyncio.wait_for(pending, timeout=2)
+            (sub,) = [s for s in flag_bus.BUS._subs if s.user_id == 4]
+            sub.refresh(frozenset({7}), False)
+            flag_bus.BUS._deliver({"event_type": "raised", "flag_id": 1,
+                                   "audience": {"groups": [7], "users": [], "strict": True}})
+            assert sub.queue.qsize() == 1
+            sub.refresh(frozenset(), False)
+            flag_bus.BUS._deliver({"event_type": "raised", "flag_id": 2, "audience": None})
+            frame = await asyncio.wait_for(gen.__anext__(), timeout=2)
+            assert '"flag_id": 2' in frame
         finally:
             await gen.aclose()
-        return threading.get_ident()
 
-    loop_thread = asyncio.run(asyncio.wait_for(scenario(), timeout=10))
-    assert all(t != loop_thread for _, t in calls)
+    asyncio.run(scenario())
+
+
+def test_membership_refresh_interval_keeps_the_60_second_bound():
+    from flags import routes
+    assert routes.MEMBERSHIP_REFRESH_SECONDS == 45     # plus the 15 second keepalive wake
+
+
+# --- a restricted anchor narrows the audience further -------------------------
+def _on_document(db, anchor_audience, visibility, group_id=None):
+    seams.register_entity("document", label=lambda d, e: f"Item {e}",
+                          deep_link=lambda e: f"/x/{e}", can_flag=lambda u, e: True,
+                          audience=lambda d, e: anchor_audience)
+    f = service.create_flag(db, user=_user(1), entity_type="document", entity_id="5",
+                            type=GLOBAL_TYPE, title="t", assignee_id=2)
+    _with_visibility(db, f, visibility, group_id)
+    service.add_comment(db, user=_user(1), flag_id=f.id, body="x")
+    return _last()
+
+
+def test_a_group_task_on_a_restricted_document_needs_both_audiences(db):
+    ev = _on_document(db, {"groups": [5]}, "group", 7)
+    assert ev["audience"] == {"groups": [7], "users": [1, 2], "strict": True,
+                              "and": {"groups": [5]}}
+    bus = FlagEventBus()
+
+    def gets(user_id, groups=(), **kw):
+        return bus._visible_to(_sub(bus, user_id=user_id, group_ids=frozenset(groups), **kw), ev)
+
+    assert not gets(4, {7})                     # in the task's group only
+    assert not gets(4, {5})                     # may open the document only
+    assert gets(4, {5, 7})
+    assert not gets(2)                          # on the task, cannot open the document
+    assert gets(2, {5})
+    assert gets(2, is_admin=True)               # an admin on the task
+    assert not gets(8, is_admin=True)           # an admin who is not
+    assert gets(None, system=True)
+
+
+def test_a_private_task_on_a_restricted_document_needs_both_audiences(db):
+    ev = _on_document(db, {"groups": [5]}, "private")
+    assert ev["audience"] == {"users": [1, 2], "strict": True, "and": {"groups": [5]}}
+
+
+def test_an_open_document_adds_nothing_and_a_team_task_is_unchanged(db):
+    assert "and" not in _on_document(db, None, "private")["audience"]
+    assert _on_document(db, {"groups": [5]}, "team")["audience"] == {"groups": [5]}
+
+
+@pytest.mark.parametrize("nested", [{"groups": ["x"]}, ["not a dict"]])
+def test_a_malformed_nested_audience_fails_closed_for_non_admins(nested):
+    bus = FlagEventBus()
+    ev = {"audience": {"users": [1], "strict": True, "and": nested}}
+    assert not bus._visible_to(_sub(bus, user_id=1), ev)
+    assert bus._visible_to(_sub(bus, user_id=1, is_admin=True), ev)
+    assert not bus._visible_to(_sub(bus, user_id=8, is_admin=True), ev)
+
+
+# --- an open stream after its membership or account changes ---------------------
+GROUP_EVENT = {"event_type": "raised", "flag_id": 1,
+               "audience": {"groups": [7], "users": [], "strict": True}}
+TEAM_EVENT = {"event_type": "raised", "flag_id": 2, "audience": None}
+
+
+def _drive(monkeypatch, scenario):
+    """Open the route's stream for user 4 as an admin in group 7, then run
+    scenario(gen, sub, expire). expire() moves the route's clock past the interval."""
+    from flags import routes
+    clock = [1000.0]
+    monkeypatch.setattr(routes, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def expire():
+        clock[0] += routes.MEMBERSHIP_REFRESH_SECONDS + 1
+
+    async def run():
+        async def connected():
+            return False
+
+        resp = await routes.stream(SimpleNamespace(is_disconnected=connected), user=_user(4))
+        gen = resp.body_iterator
+        try:
+            assert await gen.__anext__() == ": connected\n\n"
+            (sub,) = [s for s in flag_bus.BUS._subs if s.user_id == 4]
+            sub.refresh(frozenset({7}), True)
+            await asyncio.wait_for(scenario(gen, sub, expire), timeout=5)
+        finally:
+            await gen.aclose()
+
+    asyncio.run(run())
+
+
+def test_a_stalled_stream_refreshes_before_it_sends_a_queued_event(monkeypatch):
+    _stub_lookup(monkeypatch, lambda db, uid: _user(uid), lambda db, u: (frozenset(), False))
+
+    async def scenario(gen, sub, expire):
+        flag_bus.BUS._deliver(GROUP_EVENT)
+        flag_bus.BUS._deliver(TEAM_EVENT)
+        assert sub.queue.qsize() == 2
+        expire()
+        assert '"flag_id": 2' in await gen.__anext__()
+
+    _drive(monkeypatch, scenario)
+
+
+def test_the_refresh_runs_before_an_event_that_arrives_after_the_interval(monkeypatch):
+    """The stream is already waiting when the interval passes and the event arrives."""
+    _stub_lookup(monkeypatch, lambda db, uid: _user(uid), lambda db, u: (frozenset(), False))
+
+    async def scenario(gen, sub, expire):
+        pending = asyncio.ensure_future(gen.__anext__())
+        await asyncio.sleep(0.05)
+        expire()
+        flag_bus.BUS._deliver(GROUP_EVENT)
+        flag_bus.BUS._deliver(TEAM_EVENT)
+        assert '"flag_id": 2' in await pending
+
+    _drive(monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("load_user", [lambda db, uid: None, _inactive])
+def test_the_stream_ends_when_the_account_is_missing_or_deactivated(monkeypatch, load_user):
+    _stub_lookup(monkeypatch, load_user, lambda db, u: (frozenset({7}), True))
+
+    async def scenario(gen, sub, expire):
+        flag_bus.BUS._deliver(TEAM_EVENT)
+        expire()
+        with pytest.raises(StopAsyncIteration):
+            await gen.__anext__()
+        assert sub not in flag_bus.BUS._subs
+
+    _drive(monkeypatch, scenario)
+
+
+def test_a_failed_lookup_keeps_the_stream_open_without_membership(monkeypatch):
+    calls = _stub_lookup(monkeypatch, _raises, lambda db, u: (frozenset({7}), True))
+
+    async def scenario(gen, sub, expire):
+        flag_bus.BUS._deliver(GROUP_EVENT)
+        flag_bus.BUS._deliver(TEAM_EVENT)
+        expire()
+        assert '"flag_id": 2' in await gen.__anext__()
+        assert sub.group_ids == frozenset() and sub.is_admin is False
+        assert len(calls) == 2                      # one try per interval
+        monkeypatch.setattr(seams, "load_user", lambda db, uid: _user(uid))
+        expire()
+        flag_bus.BUS._deliver(TEAM_EVENT)
+        await gen.__anext__()
+        assert sub.group_ids == frozenset({7})      # the next refresh restores it
+
+    _drive(monkeypatch, scenario)
+
+
+def test_the_refresh_reads_the_database_off_the_event_loop(monkeypatch):
+    calls = _stub_lookup(monkeypatch, lambda db, uid: _user(uid),
+                         lambda db, u: (frozenset({9}), False))
+
+    async def scenario(gen, sub, expire):
+        flag_bus.BUS._deliver(TEAM_EVENT)
+        expire()
+        await gen.__anext__()
+        assert sub.group_ids == frozenset({9})
+        assert [c for c, _ in calls] == ["open", "close"]
+        assert all(thread != threading.get_ident() for _, thread in calls)
+
+    _drive(monkeypatch, scenario)

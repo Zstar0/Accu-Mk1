@@ -79,20 +79,28 @@ class FlagEventBus:
         """Producer-stamped `audience` (spec §6.4): None = everyone; {"groups": [...]} =
         members of those groups, admins, and the system subscriber. With "strict" (private
         and group tasks) an admin role grants nothing: only "users" and members of
-        "groups" get it. The bus never touches the database."""
+        "groups" get it, and an "and" audience (the anchor's own) must also allow it.
+        The bus never touches the database."""
         aud = event.get("audience")
         if sub.system or aud is None:
             return True
         try:
-            strict = bool(aud.get("strict"))
-            if sub.is_admin and not strict:
-                return True
+            if not aud.get("strict"):
+                return self._passes_anchor(sub, aud)
             groups = {int(g) for g in (aud.get("groups") or [])}
-            users = {int(u) for u in (aud.get("users") or [])} if strict else set()
+            users = {int(u) for u in (aud.get("users") or [])}
+            if sub.user_id not in users and not groups & sub.group_ids:
+                return False
+            anchor = aud.get("and")
+            return anchor is None or self._passes_anchor(sub, anchor)
         except Exception:  # noqa: BLE001 : malformed audience must not drop the
             # fan-out for the OTHER subscribers; fail closed for this one.
             return False  # system already returned True above
-        return sub.user_id in users or bool(groups & sub.group_ids)
+
+    @staticmethod
+    def _passes_anchor(sub: Subscription, aud: dict) -> bool:
+        """The non-strict rule: admins and members of "groups". Raises when malformed."""
+        return sub.is_admin or bool({int(g) for g in (aud.get("groups") or [])} & sub.group_ids)
 
 
 BUS = FlagEventBus()
