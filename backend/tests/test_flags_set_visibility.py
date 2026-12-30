@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from flags import kinds_service, seams, service, visibility
 from flags.errors import BadRequestError, NotFoundError, PermissionDeniedError
-from flags.models import FlagEvent, FlagFlag, FlagParticipant
+from flags.models import FlagEntityLink, FlagEvent, FlagFlag, FlagParticipant
 from tests.flags_workspace_support import (
     GLOBAL_TYPE, GROUPS, _admin, _agent, _group, _private, _raise, _raise_general,
     _seed_users, _user, make_db,
@@ -346,6 +346,53 @@ def test_outsider_link_that_waited_is_refused_once_the_task_is_private(db, made_
     with pytest.raises(NotFoundError, match=f"flag {f.id} not found"):
         service.add_entity_link(db, user=_user(9), flag_id=f.id, entity_type="document", entity_id="SOP-0001")
     assert service.list_entity_links(db, f.id) == []
+
+
+def test_a_sample_link_committed_during_the_wait_blocks_narrowing(db, monkeypatch):
+    real = service._lock_flag
+
+    def lock(session, flag_id):
+        with sessionmaker(bind=db.get_bind())() as other:
+            other.add(FlagEntityLink(flag_id=flag_id, entity_type="sample", entity_id="P-1"))
+            other.commit()
+        return real(session, flag_id)
+    f = _raise_general(db, actor=1, title="t")
+    monkeypatch.setattr(service, "_lock_flag", lock)
+    with pytest.raises(BadRequestError) as e:
+        service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="private")
+    assert str(e.value) == visibility.LAB_TIE_REFUSED
+    db.commit()
+    db.refresh(f)
+    assert f.visibility == "team" and _changes(db, f) == []
+
+
+def test_creator_sample_link_that_waited_is_refused_once_the_task_is_private(
+        db, made_private_during_the_wait):
+    f = _raise_general(db, actor=1, title="t")
+    with pytest.raises(BadRequestError) as e:
+        service.add_entity_link(db, user=_user(1), flag_id=f.id, entity_type="sample", entity_id="P-1")
+    assert str(e.value) == visibility.LAB_TIE_REFUSED
+    assert service.list_entity_links(db, f.id) == []
+
+
+def test_permission_is_judged_against_the_group_the_task_has_after_the_wait(db, monkeypatch):
+    GROUPS[4] = {7}
+    f = _group(db, actor=1, title="t", group_id=7)
+    db.add(FlagParticipant(flag_id=f.id, user_id=4, role="watcher"))   # still sees it after the move
+    db.commit()
+    real = service._lock_flag
+
+    def lock(session, flag_id):
+        with sessionmaker(bind=db.get_bind())() as other:
+            other.execute(update(FlagFlag).where(FlagFlag.id == flag_id).values(group_id=8))
+            other.commit()
+        return real(session, flag_id)
+    monkeypatch.setattr(service, "_lock_flag", lock)
+    with pytest.raises(PermissionDeniedError, match="not allowed to change who can see"):
+        service.set_visibility(db, user=_user(4), flag_id=f.id, visibility="team")
+    db.commit()
+    db.refresh(f)
+    assert (f.visibility, f.group_id) == ("group", 8) and _changes(db, f) == []
 
 
 @pytest.fixture

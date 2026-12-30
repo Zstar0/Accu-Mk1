@@ -12,7 +12,7 @@ from flags import seams, service
 from flags.errors import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from flags.models import FlagFlag
 from tests.flags_workspace_support import (
-    GLOBAL_TYPE, _admin, _private, _raise_general, _user, make_db,
+    GLOBAL_TYPE, GROUPS, _admin, _group, _private, _raise_general, _user, make_db,
 )
 
 DOC = "SOP-0001"
@@ -124,6 +124,25 @@ def test_handback_with_a_document_already_linked_keeps_one_link(db):
                            document_code=DOC)
     assert out.status == "review" and len(service.list_entity_links(db, f.id)) == 1
     assert _kinds(db, f.id).count("entity_link_added") == 1
+
+
+def test_creator_hands_back_a_private_task_with_a_document(db):
+    f = _private(db, actor=1, title="t")
+    out = service.handback(db, user=_user(1), flag_id=f.id, comment="x", needs_from_you="y",
+                           document_code=DOC)
+    assert (out.status, out.visibility) == ("review", "private")
+    assert [(k.entity_type, k.entity_id) for k in service.list_entity_links(db, f.id)] == [
+        ("document", DOC)]
+
+
+def test_group_member_assignee_hands_back_a_group_task_with_a_document(db):
+    GROUPS[4] = {7}
+    f = _group(db, actor=1, title="t", group_id=7, assignee=4)
+    out = service.handback(db, user=_user(4), flag_id=f.id, comment="x", needs_from_you="y",
+                           document_code=DOC)
+    assert (out.status, out.visibility, out.group_id) == ("review", "group", 7)
+    assert [(k.entity_type, k.entity_id) for k in service.list_entity_links(db, f.id)] == [
+        ("document", DOC)]
 
 
 def test_handback_that_fails_at_the_last_step_writes_and_sends_nothing(db, monkeypatch):
