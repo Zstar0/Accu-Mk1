@@ -1400,22 +1400,14 @@ def _run_migrations():
         SELECT 'workflow_stranded', 'Workflow Stranded', '#f59e0b', 'issue', FALSE, TRUE, 8, '[]'::jsonb, TRUE
         WHERE NOT EXISTS (SELECT 1 FROM flag_types WHERE slug='workflow_stranded')
         """,
-        # Extend the NAMED status CHECK to admit 'blocked' (Plan 5). A dedicated
-        # DROP+ADD statement — NOT an edit to the IF-NOT-EXISTS flag_flags create
-        # (which never re-runs once the table exists). Postgres-only; on the
-        # SQLite test path this statement fails and is swallowed per-statement
-        # (the CHECK doesn't exist there anyway). Without this, writing 'blocked'
-        # would 500 against the live Postgres constraint.
-        """
-        ALTER TABLE flag_flags
-            DROP CONSTRAINT IF EXISTS flag_flags_status_check,
-            ADD CONSTRAINT flag_flags_status_check
-                CHECK (status IN ('open','in_progress','blocked','resolved','closed'))
-        """,
-        # Admit 'review'. Postgres rejects it until the CHECK is extended, and the
-        # SQLite tests cannot catch that. Runs after the statement above, which
-        # logs migration_skipped on each boot once a row is in review (harmless:
-        # DROP+ADD is one atomic statement, so this constraint survives).
+        # Extend the NAMED status CHECK to admit 'blocked' (Plan 5) and 'review'
+        # (task workspace). A dedicated DROP+ADD statement, NOT an edit to the
+        # IF-NOT-EXISTS flag_flags create (which never re-runs once the table
+        # exists): Postgres rejects a new status until the named CHECK is
+        # replaced. Keep exactly one such statement, or each boot would narrow
+        # the CHECK before widening it. Postgres-only; on the SQLite test path
+        # it fails and is swallowed per-statement, so tests cannot catch a
+        # missing status.
         """
         ALTER TABLE flag_flags
             DROP CONSTRAINT IF EXISTS flag_flags_status_check,

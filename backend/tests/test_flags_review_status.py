@@ -54,4 +54,7 @@ def test_slack_message_carries_the_escaped_ask():
 
 def test_postgres_check_admits_review():
     import inspect, database
-    assert "('open','in_progress','blocked','review','resolved','closed')" in inspect.getsource(database._run_migrations)
+    source = inspect.getsource(database._run_migrations)
+    assert "('open','in_progress','blocked','review','resolved','closed')" in source
+    assert "('open','in_progress','blocked','resolved','closed')" not in source
+    assert source.count("ADD CONSTRAINT flag_flags_status_check") == 1
