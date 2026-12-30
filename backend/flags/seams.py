@@ -6,6 +6,7 @@ Defaults wire Mk1, but the core depends only on these callables.
 """
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from dataclasses import dataclass
@@ -13,6 +14,8 @@ from pathlib import Path
 from typing import Callable, Optional, Protocol
 
 from sqlalchemy.orm import Session
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -297,6 +300,8 @@ def resolve_membership(db: Session, user) -> tuple[frozenset, bool]:
         gids, adm = _MEMBERSHIP_RESOLVER(db, user)
         return frozenset(gids), bool(adm) and active
     except Exception:  # noqa: BLE001
+        log.warning("flags.resolve_membership_failed user_id=%s",
+                    getattr(user, "id", None), exc_info=True)
         return frozenset(), False
 
 

@@ -86,19 +86,19 @@ class FlagEventBus:
             return True
         try:
             if not aud.get("strict"):
-                return self._passes_anchor(sub, aud)
+                return self._passes_legacy(sub, aud)
             groups = {int(g) for g in (aud.get("groups") or [])}
             users = {int(u) for u in (aud.get("users") or [])}
             if sub.user_id not in users and not groups & sub.group_ids:
                 return False
             anchor = aud.get("and")
-            return anchor is None or self._passes_anchor(sub, anchor)
+            return anchor is None or self._passes_legacy(sub, anchor)
         except Exception:  # noqa: BLE001 : malformed audience must not drop the
             # fan-out for the OTHER subscribers; fail closed for this one.
             return False  # system already returned True above
 
     @staticmethod
-    def _passes_anchor(sub: Subscription, aud: dict) -> bool:
+    def _passes_legacy(sub: Subscription, aud: dict) -> bool:
         """The non-strict rule: admins and members of "groups". Raises when malformed."""
         return sub.is_admin or bool({int(g) for g in (aud.get("groups") or [])} & sub.group_ids)
 

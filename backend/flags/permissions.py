@@ -11,6 +11,8 @@ permissions are a future swap of THIS function only (see spec §8).
 """
 from __future__ import annotations
 
+from flags.visibility import OPEN_LEVELS
+
 _OPEN_ACTIONS = {"create", "comment", "watch", "assign"}
 _LIFECYCLE_ACTIONS = {"change_type", "change_status", "resolve", "close", "reopen"}
 
@@ -29,15 +31,12 @@ def can(user, action: str, flag=None) -> bool:
     return False
 
 
-_OPEN_LEVELS = ("team", "everyone")
-
-
 def can_share(user, flag, *, in_flag_group: bool) -> bool:
     """Who may bring someone into this task, as assignee or watcher. Open on team and
     everyone tasks. On a private or group task it is a person's act: the current assignee,
     plus the creator of a private task or any member of a group task's group (its creator
     may have left). Being added as a watcher is not enough, for an admin either."""
-    if flag.visibility in _OPEN_LEVELS:
+    if flag.visibility in OPEN_LEVELS:
         return user is not None
     uid = getattr(user, "id", None)
     if uid is None or getattr(user, "role", None) == "agent":
@@ -62,7 +61,7 @@ def can_change_visibility(user, flag, *, in_flag_group: bool, to_level: str) -> 
         return False
     if flag.visibility == "group":
         return in_flag_group or uid == flag.assignee_id
-    if flag.visibility in _OPEN_LEVELS:
+    if flag.visibility in OPEN_LEVELS:
         return (uid == flag.created_by or role == "admin"
-                or (uid == flag.assignee_id and to_level in _OPEN_LEVELS))
+                or (uid == flag.assignee_id and to_level in OPEN_LEVELS))
     return uid in (flag.created_by, flag.assignee_id)

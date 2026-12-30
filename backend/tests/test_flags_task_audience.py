@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from flags import bus as flag_bus
-from flags import seams, service
+from flags import seams, service, visibility
+from flags.errors import BadRequestError
 from flags.bus import FlagEventBus, Subscription
 from flags.models import FlagFlag
 from slack_notify import planner
@@ -426,3 +427,34 @@ def test_the_refresh_reads_the_database_off_the_event_loop(monkeypatch):
         assert all(thread != threading.get_ident() for _, thread in calls)
 
     _drive(monkeypatch, scenario)
+
+
+# --- a level nobody knows is restricted, not open -------------------------
+def test_slack_treats_an_unknown_level_as_restricted(db, monkeypatch):
+    monkeypatch.setattr(planner, "_wants", lambda db, uid, category: True)
+    _seed_users(db, 1, 2, 9)          # a missing row would be dropped anyway
+    f = _with_visibility(db, _raise_general(db, actor=1, title="t", assignee=2), "later")
+    event = {"event_type": "commented", "flag_id": f.id, "actor_id": 1,
+             "details": {"mentions": [9]}, "flag": service._flag_summary(f)}
+    assert {p.user_id for p in planner.plan_dms(db, event)} == {2}
+
+
+def test_the_service_treats_an_unknown_level_as_restricted(db):
+    _seed_users(db, 9)
+    f = _with_visibility(db, _raise_general(db, actor=1, title="t"), "later")
+    c = service.add_comment(db, user=_user(1), flag_id=f.id, body="hey", mention_ids=[9])
+    assert c.mentions is None and c.dropped_mentions == [9]
+    assert 9 not in visibility.on_task_user_ids(db, f)
+    with pytest.raises(BadRequestError, match="can't be tied to a sample"):
+        service.add_entity_link(db, user=_user(1), flag_id=f.id, entity_type="sample", entity_id="P-1")
+
+
+def test_a_reaction_reaches_a_new_watcher_without_autoflush(db):
+    f = _private(db, actor=1, title="t", assignee=2)
+    c = service.add_comment(db, user=_user(1), flag_id=f.id, body="x")
+    db.autoflush = False
+    service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=3)
+    service.add_reaction(db, user=_user(2), comment_id=c.id, emoji="\u2705")
+    ev = _last()
+    assert ev["event_type"] == "comment_reaction"
+    assert ev["audience"] == {"users": [1, 2, 3], "strict": True}

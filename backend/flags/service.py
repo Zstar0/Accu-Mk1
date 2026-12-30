@@ -24,6 +24,8 @@ log = logging.getLogger(__name__)
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 _ATTACHMENT_TOKEN = re.compile(r"\{attachment:(\d+)\}")
+_AGENT_ASKS_AI = "agents cannot ask for AI work"
+_AI_NEEDS_A_PERSON = "an AI request needs a person as assignee"
 
 
 @event.listens_for(Session, "after_flush_postexec")
@@ -242,6 +244,8 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
     actor_id = getattr(user, "id", None)
     if ai_requested and assignee_id is None:
         assignee_id = actor_id  # before the target guard below
+    if ai_requested and _is_agent(db, assignee_id):
+        raise BadRequestError(_AI_NEEDS_A_PERSON)
     # can_flag only applies to registered code entities; a virtual kind has no
     # seam (and no entity_id) to authorize against.
     if entity_type is not None and not is_virtual_kind:
@@ -355,6 +359,10 @@ def _require_target_can_view(db: Session, entity_type, entity_id, target_user_id
         raise BadRequestError(f"user {target_user_id} cannot see this flag; {what} refused")
 
 
+def _is_agent(db: Session, user_id) -> bool:
+    return getattr(seams.load_user(db, user_id), "role", None) == "agent"
+
+
 def _can_already_see(db: Session, user_id: int, flag: FlagFlag) -> bool:
     """get_visible_flag's rule for another user: the task's level and its anchor."""
     target = seams.load_user(db, user_id)
@@ -374,7 +382,6 @@ def _valid_user_ids(db: Session, ids) -> list[int]:
 
 
 _relevant_flag_ids = visibility.member_flag_ids
-_AGENT_ASKS_AI = "agents cannot ask for AI work"
 _LEVELS = visibility.LEVELS  # for functions whose `visibility` parameter hides the module
 
 
@@ -676,7 +683,7 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
     actor_id = getattr(user, "id", None)
     valid = _valid_user_ids(db, mention_ids or [])
     dropped: list[int] = []
-    if flag.visibility in visibility.RESTRICTED:
+    if flag.visibility not in visibility.OPEN_LEVELS:
         dropped = [uid for uid in valid if not _can_already_see(db, uid, flag)]
         valid = [uid for uid in valid if uid not in dropped]
     for uid in valid:
@@ -688,7 +695,7 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
     _link_attachments(db, flag.id, c.id, c.body)
     # A mention loops the user in: add as a watcher (silent, no watcher_added
     # event; dedup against existing participants). Never on a private or group task.
-    for uid in ([] if flag.visibility in visibility.RESTRICTED else valid):
+    for uid in (valid if flag.visibility in visibility.OPEN_LEVELS else []):
         exists = db.execute(select(FlagParticipant).where(
             FlagParticipant.flag_id == flag.id,
             FlagParticipant.user_id == uid)).scalar_one_or_none()
@@ -721,8 +728,9 @@ def _clear_ai_request(db: Session, flag: FlagFlag, actor_id) -> None:
 
 def _set_assignee(db: Session, user, flag: FlagFlag, assignee_id) -> None:
     """Check and write an assignee change, without committing. Pass a flag from
-    _lock_visible_flag. Raises before it writes anything. Unassigning also ends an AI
-    request, which has no AI to work it then; a new assignee's AI takes it over."""
+    _lock_visible_flag. Raises before it writes anything. Unassigning, or assigning an
+    agent, also ends an AI request, which has no person's AI to work it then; a new
+    person's AI takes it over."""
     if not permissions.can_assign(user, flag, in_flag_group=_in_flag_group(db, user, flag)):
         raise PermissionDeniedError("not allowed to assign")
     _require_target_can_view(db, flag.entity_type, flag.entity_id, assignee_id, "assignment")
@@ -740,7 +748,7 @@ def _set_assignee(db: Session, user, flag: FlagFlag, assignee_id) -> None:
     _audit(db, flag, actor_id, "assigned" if assignee_id is not None else "unassigned",
            from_value=str(prev) if prev is not None else None,
            to_value=str(assignee_id) if assignee_id is not None else None)
-    if assignee_id is None:
+    if assignee_id is None or (flag.ai_requested_at is not None and _is_agent(db, assignee_id)):
         _clear_ai_request(db, flag, actor_id)
 
 
@@ -954,7 +962,7 @@ def add_entity_link(db: Session, *, user, flag_id: int, entity_type: str,
     flag = _lock_visible_flag(db, user, flag_id)
     if not seams.is_registered(entity_type):
         raise BadRequestError(f"unknown entity_type {entity_type!r}")
-    if flag.visibility in visibility.RESTRICTED and not visibility.is_lab_free(db, entity_type):
+    if flag.visibility not in visibility.OPEN_LEVELS and not visibility.is_lab_free(db, entity_type):
         raise BadRequestError(visibility.LAB_TIE_REFUSED)
     if not seams.can_view_entity(db, user, entity_type, str(entity_id)):
         raise NotFoundError(f"{entity_type} {entity_id!r} not found")
@@ -1156,7 +1164,8 @@ def set_due(db: Session, *, user, flag_id: int,
 def set_ai_request(db: Session, *, user, flag_id: int, on: bool) -> FlagFlag:
     """Turn "AI do it" on or off; no-op if unchanged. The task stays assigned to a person,
     whose AI works it: turning it on for an unassigned task assigns it to the caller,
-    under the same rule as assign. Only a person may turn it on."""
+    under the same rule as assign. Only a person may turn it on, and not on a task
+    assigned to an agent."""
     from flags.errors import ConflictError
     flag = _lock_visible_flag(db, user, flag_id)
     if on and getattr(user, "role", None) == "agent":
@@ -1165,6 +1174,8 @@ def set_ai_request(db: Session, *, user, flag_id: int, on: bool) -> FlagFlag:
         raise PermissionDeniedError("not allowed to change the AI request")
     if on and flag.status not in catalog.OPEN_STATES:
         raise ConflictError(f"the task is {flag.status}")
+    if on and _is_agent(db, flag.assignee_id):
+        raise ConflictError(_AI_NEEDS_A_PERSON)
     if (flag.ai_requested_at is not None) == on:
         return flag
     actor_id = getattr(user, "id", None)

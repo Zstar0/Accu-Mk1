@@ -279,3 +279,40 @@ def test_route_filters_and_errors(client):
     assert client.get("/api/flags", params={"visibility": "bogus"}).status_code == 400
     client.post(f"/api/flags/{fid}/status", json={"to_status": "closed"})
     assert client.post(f"/api/flags/{fid}/ai-request", json={"on": True}).status_code == 409
+
+
+# --- R28: an AI request needs a person as assignee ------------------------
+def _agent_row(db, id=30):
+    from models import User
+    db.add(User(id=id, email=f"u{id}@x.t", hashed_password="x", is_active=True, role="agent"))
+    db.commit()
+
+
+def test_create_with_an_ai_request_for_an_agent_assignee_is_refused(db):
+    _agent_row(db)
+    with pytest.raises(BadRequestError, match="needs a person"):
+        service.create_flag(db, user=_user(1), entity_type=None, entity_id=None, type=GLOBAL_TYPE,
+                            title="t", assignee_id=30, ai_requested=True)
+    db.commit()
+    assert db.execute(select(FlagFlag)).first() is None
+    assert db.execute(select(FlagEvent)).first() is None
+    assert db.execute(select(FlagParticipant)).first() is None
+
+
+def test_turning_it_on_for_an_agent_assignee_is_refused(db):
+    _agent_row(db)
+    f = _raise_general(db, actor=1, title="t", assignee=30)
+    _refused(db, f, _user(1), ConflictError, "needs a person")
+    db.expire_all()
+    assert f.ai_requested_at is None and f.ai_requested_by is None
+
+
+def test_reassigning_to_an_agent_clears_the_request(db):
+    _agent_row(db)
+    db.autoflush = False
+    f = _raise_general(db, actor=1, title="t", assignee=1)
+    service.set_ai_request(db, user=_user(1), flag_id=f.id, on=True)
+    service.assign(db, user=_user(1), flag_id=f.id, assignee_id=30)
+    db.expire_all()
+    assert (f.assignee_id, f.ai_requested_at, f.ai_requested_by) == (30, None, None)
+    assert _events(db, f)[-2:] == [(1, "assigned", "30"), (1, "ai_request_cleared", None)]

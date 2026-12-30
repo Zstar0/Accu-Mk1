@@ -87,7 +87,7 @@ def plan_dms(db, event: dict) -> list[PlannedDM]:
 
     # The same re-check for the task's own level, as it is now.
     row = db.get(FlagFlag, event.get("flag_id")) if planned else None
-    if row is not None and row.visibility in visibility.RESTRICTED:
+    if row is not None and row.visibility not in visibility.OPEN_LEVELS:
         for uid in list(planned):
             u = seams.load_user(db, uid)
             if u is None or not visibility.can_see(db, u, row):

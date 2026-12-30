@@ -19,7 +19,7 @@ from flags.models import FlagFlag, FlagParticipant
 LEVELS = ("private", "group", "team", "everyone")
 RESTRICTED = ("private", "group")
 # An allow list: a level this module does not know stays hidden.
-_OPEN = tuple(level for level in LEVELS if level not in RESTRICTED)
+OPEN_LEVELS = tuple(level for level in LEVELS if level not in RESTRICTED)
 
 # The registered entities a RESTRICTED task may be anchored on or linked to. Lab code
 # (publish gates, customer review) reads flags through a lab anchor or link with no
@@ -61,7 +61,7 @@ def on_task_user_ids(db: Session, flag: FlagFlag) -> list[int]:
 
 def clause(db: Session, user) -> ColumnElement[bool]:
     """SQL predicate over FlagFlag, the list form of `can_see`."""
-    is_open = FlagFlag.visibility.in_(_OPEN)
+    is_open = FlagFlag.visibility.in_(OPEN_LEVELS)
     uid = getattr(user, "id", None)
     if uid is None:  # or "assignee_id IS NULL" would match every unassigned task
         return is_open
@@ -75,7 +75,7 @@ def clause(db: Session, user) -> ColumnElement[bool]:
 
 def can_see(db: Session, user, flag: FlagFlag) -> bool:
     """Point form of `clause`."""
-    if flag.visibility in _OPEN:
+    if flag.visibility in OPEN_LEVELS:
         return True
     uid = getattr(user, "id", None)
     if uid is None:
@@ -88,7 +88,7 @@ def can_see(db: Session, user, flag: FlagFlag) -> bool:
 def audience(db: Session, flag: FlagFlag) -> Optional[dict]:
     """Who a live event on this flag may reach, or None when its level adds no limit.
     `strict` tells the bus that an admin role grants nothing."""
-    if flag.visibility in _OPEN:
+    if flag.visibility in OPEN_LEVELS:
         return None
     # Production sessions do not autoflush: without this, a watcher added or removed
     # by the current change would be missing from, or still in, the list.
