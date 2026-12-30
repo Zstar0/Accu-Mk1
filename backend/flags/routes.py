@@ -20,7 +20,7 @@ from flags import kinds_service, recurring, seams, service, types_service, watch
 from flags.bus import BUS
 from flags.errors import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from flags.schemas import (
-    ActivityItem, ActivityPage, AssignRequest, AttachmentResponse, CommentRequest,
+    ActivityItem, ActivityPage, AiRequestBody, AssignRequest, AttachmentResponse, CommentRequest,
     CommentResponse, CreateFlagRequest, DueRequest, EntityContext, EntityLinkOut,
     EntityLinkRequest, FlagDetailResponse, FlagLinkOut, FlagLinkRequest, FlagResponse,
     ArmWatchRequest, EntitySearchHit, FlagItemKindCreate, FlagItemKindResponse,
@@ -126,7 +126,7 @@ def create_flag(req: CreateFlagRequest, db: Session = Depends(get_db), user=Depe
             db, user=user, entity_type=req.entity_type, entity_id=req.entity_id,
             type=req.type, title=req.title, assignee_id=req.assignee_id,
             first_comment=req.first_comment, due_at=req.due_at,
-            visibility=req.visibility, group_id=req.group_id)
+            visibility=req.visibility, group_id=req.group_id, ai_requested=req.ai_requested)
         return _with_entity(db, flag)
     except Exception as e:
         raise _http(e)
@@ -136,11 +136,15 @@ def create_flag(req: CreateFlagRequest, db: Session = Depends(get_db), user=Depe
 def list_flags(tab: str = Query("all_open"), status: Optional[str] = None,
                entity_type: Optional[str] = None, entity_id: Optional[str] = None,
                include_descendants: bool = False,
+               assignee_id: Optional[int] = None, ai_requested: Optional[bool] = None,
+               visibility: Optional[str] = None, group_id: Optional[int] = None,
                db: Session = Depends(get_db), user=Depends(get_current_user)):
     try:
         rows = service.list_flags(db, user_id=getattr(user, "id", None), tab=tab,
                                   status=status, entity_type=entity_type, entity_id=entity_id,
-                                  include_descendants=include_descendants, user=user)
+                                  include_descendants=include_descendants, user=user,
+                                  assignee_id=assignee_id, ai_requested=ai_requested,
+                                  visibility=visibility, group_id=group_id)
         return _with_entities(db, rows)
     except Exception as e:
         raise _http(e)
@@ -584,6 +588,15 @@ def set_due(flag_id: int, req: DueRequest, db: Session = Depends(get_db), user=D
     try:
         return _with_entity(db, service.set_due(db, user=user, flag_id=flag_id,
                                                 due_at=req.due_at), FlagResponse)
+    except Exception as e:
+        raise _http(e)
+
+
+@router.post("/{flag_id}/ai-request", response_model=FlagResponse)
+def set_ai_request(flag_id: int, req: AiRequestBody, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        return _with_entity(db, service.set_ai_request(db, user=user, flag_id=flag_id, on=req.on),
+                            FlagResponse)
     except Exception as e:
         raise _http(e)
 

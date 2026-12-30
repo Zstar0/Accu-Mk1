@@ -215,7 +215,9 @@ def _check_level(db: Session, user, level: str, group_id: Optional[int], entity_
 def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
                 assignee_id=None, first_comment=None, due_at=None,
                 event_details=None, commit: bool = True,
-                visibility: str = "team", group_id: Optional[int] = None) -> FlagFlag:
+                visibility: str = "team", group_id: Optional[int] = None,
+                ai_requested: bool = False) -> FlagFlag:
+    """`ai_requested` turns "AI do it" on; with no assignee the creator becomes it."""
     # A NULL anchor = a general task (spec §5). entity_id without an entity_type
     # is malformed. A present entity_type is either a registered code entity
     # (sample/worksheet — carries an entity_id) or a virtual item kind
@@ -235,6 +237,9 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
     if not permissions.can(user, "create", None):
         raise PermissionDeniedError("not allowed to create flags")
     _check_level(db, user, visibility, group_id, entity_type)
+    actor_id = getattr(user, "id", None)
+    if ai_requested and assignee_id is None:
+        assignee_id = actor_id  # before the target guard below
     # can_flag only applies to registered code entities; a virtual kind has no
     # seam (and no entity_id) to authorize against.
     if entity_type is not None and not is_virtual_kind:
@@ -255,12 +260,13 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
         raise BadRequestError(
             f"flag type {type!r} is not allowed for {entity_type or 'general tasks'}")
 
-    actor_id = getattr(user, "id", None)
     flag = FlagFlag(entity_type=entity_type,
                     entity_id=str(entity_id) if entity_id is not None else None,
                     kind=types_service.kind_for_type(db, type), type=type, status="open",
                     title=title, created_by=actor_id, assignee_id=assignee_id,
-                    due_at=due_at, visibility=visibility, group_id=group_id)
+                    due_at=due_at, visibility=visibility, group_id=group_id,
+                    ai_requested_at=datetime.utcnow() if ai_requested else None,
+                    ai_requested_by=actor_id if ai_requested else None)
     db.add(flag)
     db.flush()  # populate flag.id
 
@@ -275,6 +281,8 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
     if assignee_id is not None:
         db.add(FlagParticipant(flag_id=flag.id, user_id=assignee_id, role="watcher", added_by=actor_id))
         _audit(db, flag, actor_id, "assigned", to_value=str(assignee_id))
+    if ai_requested:
+        _audit(db, flag, actor_id, "ai_requested")
     if first_comment:
         db.add(FlagComment(flag_id=flag.id, author_id=actor_id, body=first_comment))
         _audit(db, flag, actor_id, "commented")
@@ -364,11 +372,14 @@ def _valid_user_ids(db: Session, ids) -> list[int]:
 
 
 _relevant_flag_ids = visibility.member_flag_ids
+_LEVELS = visibility.LEVELS  # for functions whose `visibility` parameter hides the module
 
 
 def list_flags(db: Session, *, user_id: int, tab: str, status: Optional[str] = None,
                entity_type: Optional[str] = None, entity_id: Optional[str] = None,
-               include_descendants: bool = False, user=None) -> list[FlagFlag]:
+               include_descendants: bool = False, user=None,
+               assignee_id: Optional[int] = None, ai_requested: Optional[bool] = None,
+               visibility: Optional[str] = None, group_id: Optional[int] = None) -> list[FlagFlag]:
     stmt = select(FlagFlag).where(seams.visibility_clause(db, user)).order_by(FlagFlag.updated_at.desc())
     open_states = catalog.OPEN_STATES
     if tab == "assigned":
@@ -387,6 +398,18 @@ def list_flags(db: Session, *, user_id: int, tab: str, status: Optional[str] = N
             raise BadRequestError("tab 'all' needs entity_type and entity_id")
     else:
         raise BadRequestError(f"unknown tab {tab!r}")
+    # These only narrow the list: the visibility clause above still applies.
+    if assignee_id is not None:
+        stmt = stmt.where(FlagFlag.assignee_id == assignee_id)
+    if ai_requested is not None:
+        stmt = stmt.where(FlagFlag.ai_requested_at.is_not(None) if ai_requested
+                          else FlagFlag.ai_requested_at.is_(None))
+    if visibility is not None:
+        if visibility not in _LEVELS:
+            raise BadRequestError(f"unknown visibility {visibility!r}")
+        stmt = stmt.where(FlagFlag.visibility == visibility)
+    if group_id is not None:
+        stmt = stmt.where(FlagFlag.group_id == group_id)
     if status:
         stmt = stmt.where(FlagFlag.status == status)
     if entity_type and entity_id:
@@ -684,8 +707,9 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
     return c
 
 
-def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
-    flag = _lock_visible_flag(db, user, flag_id)
+def _set_assignee(db: Session, user, flag: FlagFlag, assignee_id) -> None:
+    """Check and write an assignee change, without committing. Pass a flag from
+    _lock_visible_flag. Raises before it writes anything."""
     if not permissions.can_assign(user, flag, in_flag_group=_in_flag_group(db, user, flag)):
         raise PermissionDeniedError("not allowed to assign")
     _require_target_can_view(db, flag.entity_type, flag.entity_id, assignee_id, "assignment")
@@ -703,6 +727,11 @@ def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
     _audit(db, flag, actor_id, "assigned" if assignee_id is not None else "unassigned",
            from_value=str(prev) if prev is not None else None,
            to_value=str(assignee_id) if assignee_id is not None else None)
+
+
+def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
+    flag = _lock_visible_flag(db, user, flag_id)
+    _set_assignee(db, user, flag, assignee_id)
     _commit_and_emit(db)
     db.refresh(flag)
     return flag
@@ -1041,6 +1070,31 @@ def set_due(db: Session, *, user, flag_id: int,
     _audit(db, flag, getattr(user, "id", None), event,
            from_value=old.isoformat() if old else None,
            to_value=due_at.isoformat() if due_at else None)
+    _commit_and_emit(db)
+    db.refresh(flag)
+    return flag
+
+
+def set_ai_request(db: Session, *, user, flag_id: int, on: bool) -> FlagFlag:
+    """Turn "AI do it" on or off; no-op if unchanged. The task stays assigned to a person,
+    whose AI works it: turning it on for an unassigned task assigns it to the caller,
+    under the same rule as assign."""
+    from flags.errors import ConflictError
+    flag = _lock_visible_flag(db, user, flag_id)
+    if not permissions.can(user, "change_status", flag):
+        raise PermissionDeniedError("not allowed to change the AI request")
+    if flag.status not in catalog.OPEN_STATES:
+        raise ConflictError(f"the task is {flag.status}")
+    if (flag.ai_requested_at is not None) == on:
+        return flag
+    actor_id = getattr(user, "id", None)
+    if on and flag.assignee_id is None:
+        _set_assignee(db, user, flag, actor_id)
+    now = datetime.utcnow()
+    flag.ai_requested_at = now if on else None
+    flag.ai_requested_by = actor_id if on else None
+    flag.updated_at = now
+    _audit(db, flag, actor_id, "ai_requested" if on else "ai_request_cleared")
     _commit_and_emit(db)
     db.refresh(flag)
     return flag

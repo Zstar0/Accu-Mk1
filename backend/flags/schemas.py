@@ -23,6 +23,7 @@ class CreateFlagRequest(BaseModel):
     due_at: Optional[datetime] = None
     visibility: Literal["private", "group", "team", "everyone"] = "team"
     group_id: Optional[int] = None
+    ai_requested: bool = False
 
 
 class DueRequest(BaseModel):
@@ -32,6 +33,10 @@ class DueRequest(BaseModel):
 class VisibilityRequest(BaseModel):
     visibility: Literal["private", "group", "team", "everyone"]
     group_id: Optional[int] = None
+
+
+class AiRequestBody(BaseModel):
+    on: bool
 
 
 class CommentRequest(BaseModel):
