@@ -65,6 +65,7 @@ function list(over: Partial<TaskList> = {}): TaskList {
     unreadIds: new Set(),
     unreadCount: 0,
     waitingCount: 0,
+    assignedDots: { waiting: false, todo: false, with_ai: false },
     buckets: {
       assigned: false,
       raised: false,
@@ -179,8 +180,17 @@ describe('TasksPage', () => {
     ).toHaveTextContent(/^Waiting on me3$/)
   })
 
-  it('the assigned unread dot sits on To do', () => {
+  it('each unread dot sits on its own tab, beside the Waiting on me count', () => {
+    const dotted = () =>
+      screen
+        .getAllByRole('tab')
+        .filter(t => t.querySelector('[aria-hidden]'))
+        .map(t => t.textContent)
+
+    // The shared `assigned` bucket is on, but only assignedDots places a dot.
     m.list = list({
+      waitingCount: 1,
+      assignedDots: { waiting: true, todo: false, with_ai: false },
       buckets: {
         assigned: true,
         raised: false,
@@ -188,12 +198,27 @@ describe('TasksPage', () => {
         allOpen: false,
       },
     })
+    const handBack = render(<TasksPage />)
+    expect(dotted()).toEqual(['Waiting on me1'])
+    handBack.unmount()
+
+    m.list = list({
+      assignedDots: { waiting: false, todo: true, with_ai: true },
+      buckets: {
+        assigned: true,
+        raised: true,
+        watching: true,
+        allOpen: true,
+      },
+    })
     render(<TasksPage />)
-    const dotted = screen
-      .getAllByRole('tab')
-      .filter(t => t.querySelector('[aria-hidden]'))
-      .map(t => t.textContent)
-    expect(dotted).toEqual(['To do'])
+    expect(dotted()).toEqual([
+      'To do',
+      'With my AI',
+      'Raised by me',
+      'Watching',
+      'All open',
+    ])
   })
 
   it('hides the assignee filter on every tab that lists only my tasks', () => {

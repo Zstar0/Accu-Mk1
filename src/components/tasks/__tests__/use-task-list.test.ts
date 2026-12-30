@@ -6,6 +6,7 @@ import type { FlagResponse, FlagSearchHit } from '@/lib/flags-api'
 import type * as UseFlags from '@/hooks/use-flags'
 import { flagKeys } from '@/hooks/use-flags'
 import { EMPTY_FLAG_FILTER } from '@/components/flags/flag-filter'
+import { useAuthStore, type AuthUser } from '@/store/auth-store'
 import { useTaskList } from '@/components/tasks/use-task-list'
 
 const useFlagsList = vi.fn()
@@ -134,6 +135,18 @@ describe('useTaskList', () => {
     const { result } = renderHook(() => useTaskList('todo', EMPTY_FLAG_FILTER))
     expect(ids(result.current.visibleFlags)).toEqual([1])
     expect(result.current.total).toBe(1)
+  })
+
+  it('an unread hand back lights Waiting on me, not To do', () => {
+    useAuthStore.setState({ user: { id: 1 } as AuthUser })
+    useFlagUnread.mockReturnValue(query([flag(9, 'Handed back', 'review')]))
+    const { result } = renderHook(() => useTaskList('todo', EMPTY_FLAG_FILTER))
+    expect(result.current.assignedDots).toEqual({
+      waiting: true,
+      todo: false,
+      with_ai: false,
+    })
+    useAuthStore.setState({ user: null })
   })
 
   it('a hand back updates the Waiting on me rows and count from one fetch', async () => {

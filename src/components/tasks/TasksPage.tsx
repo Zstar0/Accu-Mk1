@@ -124,12 +124,13 @@ function TasksBody({
     unreadCount,
     waitingCount,
     buckets,
+    assignedDots,
   } = useTaskList(tab, filter)
   // Widths live here only during a drag; the saved settings own them otherwise.
   const [liveSizing, setLiveSizing] = useState<ColumnSizingState | null>(null)
 
   const dots: Partial<Record<TasksTab, boolean>> = {
-    todo: buckets.assigned,
+    ...assignedDots,
     raised: buckets.raised,
     watching: buckets.watching,
     all_open: buckets.allOpen,

@@ -16,7 +16,11 @@ import {
   type FlagSearchMeta,
 } from '@/components/flags/flag-search'
 import type { FlagResponse } from '@/lib/flags-api'
-import { tabQuery, type TasksTab } from '@/components/tasks/tasks-tabs'
+import {
+  assignedTabDots,
+  tabQuery,
+  type TasksTab,
+} from '@/components/tasks/tasks-tabs'
 
 export interface TaskList {
   total: number
@@ -31,6 +35,8 @@ export interface TaskList {
   /** Rows on Waiting on me, whatever tab is open. */
   waitingCount: number
   buckets: ReturnType<typeof unreadBuckets>
+  /** Unread dots for the tabs that split the `assigned` bucket. */
+  assignedDots: ReturnType<typeof assignedTabDots>
 }
 
 /** Shared empty map for the non-search branch (avoids a new Map() per render). */
@@ -88,5 +94,6 @@ export function useTaskList(tab: TasksTab, filter: FlagFilterState): TaskList {
     unreadCount: unreadFlags.length,
     waitingCount: waitingQuery.data?.length ?? 0,
     buckets,
+    assignedDots: assignedTabDots(unreadFlags, me),
   }
 }

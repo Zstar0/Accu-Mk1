@@ -3,6 +3,7 @@ import type { FlagResponse } from '@/lib/flags-api'
 import {
   DEFAULT_TASKS_TAB,
   TASKS_TABS,
+  assignedTabDots,
   tabQuery,
 } from '@/components/tasks/tasks-tabs'
 import { parseTasksSettings } from '@/components/tasks/tasks-page-settings'
@@ -27,7 +28,7 @@ describe('tasks tabs', () => {
 
   it('opens on Waiting on me and maps each tab to its query', () => {
     expect(DEFAULT_TASKS_TAB).toBe('waiting')
-    expect(tabQuery('waiting')).toEqual({
+    expect(tabQuery('waiting')).toMatchObject({
       apiTab: 'assigned',
       params: { status: 'review' },
     })
@@ -58,6 +59,25 @@ describe('tasks tabs', () => {
     expect(
       withAi.keep?.(flag({ status: 'review', ai_requested_at: asked }))
     ).toBe(false)
+  })
+
+  it('an unread task lights only the tab that lists it', () => {
+    const ME = 5
+    const asked = '2026-12-30T00:00:00Z'
+    const lit = (over: Partial<FlagResponse>) =>
+      Object.entries(assignedTabDots([flag({ assignee_id: ME, ...over })], ME))
+        .filter(([, on]) => on)
+        .map(([tab]) => tab)
+
+    expect(lit({ status: 'review' })).toEqual(['waiting'])
+    expect(lit({ status: 'review', ai_requested_at: asked })).toEqual([
+      'waiting',
+    ])
+    expect(lit({ ai_requested_at: asked })).toEqual(['with_ai'])
+    expect(lit({})).toEqual(['todo'])
+    expect(lit({ status: 'blocked' })).toEqual(['todo'])
+    expect(lit({ status: 'resolved' })).toEqual([])
+    expect(lit({ status: 'review', assignee_id: 9 })).toEqual([])
   })
 
   it('a saved "assigned" tab loads as the default', () => {

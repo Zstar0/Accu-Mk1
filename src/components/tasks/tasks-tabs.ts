@@ -1,4 +1,5 @@
 import type { FlagResponse, FlagTab, ListFlagsParams } from '@/lib/flags-api'
+import { OPEN_STATUS_SET } from '@/components/flags/flag-status'
 
 /** The Tasks page's tab axis. `tabQuery` maps each tab to its list query;
  *  `unread` and `activity` are FE-only tabs. */
@@ -30,7 +31,9 @@ export const DEFAULT_TASKS_TAB: TasksTab = 'waiting'
 export interface TabQuery {
   apiTab: FlagTab
   params?: ListFlagsParams
-  /** Client-side cut of the fetched list; absent keeps every row. */
+  /** Client-side cut of the fetched list; absent keeps every row. On the three
+   *  assigned-to-me tabs it states the whole rule, `params` included, because
+   *  `assignedTabDots` applies it to unread tasks no server filter has cut. */
   keep?: (flag: FlagResponse) => boolean
 }
 
@@ -39,7 +42,11 @@ export interface TabQuery {
 export function tabQuery(tab: TasksTab): TabQuery {
   switch (tab) {
     case 'waiting':
-      return { apiTab: 'assigned', params: { status: 'review' } }
+      return {
+        apiTab: 'assigned',
+        params: { status: 'review' },
+        keep: f => f.status === 'review',
+      }
     case 'todo':
       return {
         apiTab: 'assigned',
@@ -49,7 +56,7 @@ export function tabQuery(tab: TasksTab): TabQuery {
       return {
         apiTab: 'assigned',
         params: { ai_requested: true },
-        keep: f => f.status !== 'review',
+        keep: f => f.status !== 'review' && !!f.ai_requested_at,
       }
     case 'my_groups':
       return { apiTab: 'all_open', params: { visibility: 'group' } }
@@ -60,5 +67,19 @@ export function tabQuery(tab: TasksTab): TabQuery {
       return { apiTab: 'assigned' }
     default:
       return { apiTab: tab }
+  }
+}
+
+/** Which assigned-to-me tabs hold an unread task. Uses each tab's own `keep`,
+ *  so a dot never points at a tab whose list lacks the task. */
+export function assignedTabDots(unread: FlagResponse[], me: number | null) {
+  const mine = unread.filter(
+    f => me != null && f.assignee_id === me && OPEN_STATUS_SET.has(f.status)
+  )
+  const holds = (tab: TasksTab) => mine.some(f => tabQuery(tab).keep?.(f))
+  return {
+    waiting: holds('waiting'),
+    todo: holds('todo'),
+    with_ai: holds('with_ai'),
   }
 }
