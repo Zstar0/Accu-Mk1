@@ -198,6 +198,33 @@ def test_creator_then_assignee_can_assign_a_private_task(db):
     assert service.assign(db, user=_user(2), flag_id=f.id, assignee_id=3).assignee_id == 3
 
 
+def test_former_member_cannot_take_back_the_group_task_they_created(db):
+    GROUPS[1] = {7}
+    f = _group(db, actor=1, title="t", group_id=7)
+    GROUPS[1] = set()                                                 # left the group
+    _refused_to_take_over(db, f, _user(1))
+
+
+def test_agent_in_the_group_cannot_assign_a_group_task(db):
+    GROUPS[30] = {7}
+    f = _group(db, actor=30, title="t", group_id=7, assignee=30)      # creator, assignee and member
+    for target in (9, 30, None):
+        with pytest.raises(PermissionDeniedError, match="not allowed to assign"):
+            service.assign(db, user=_agent(30), flag_id=f.id, assignee_id=target)
+    team = _raise_general(db, actor=1, title="t")
+    assert service.assign(db, user=_agent(30), flag_id=team.id, assignee_id=9).assignee_id == 9
+
+
+def test_agent_on_a_private_or_group_task_cannot_add_a_watcher(db):
+    GROUPS[30] = {7}
+    for f in (_private(db, actor=1, title="t", assignee=30), _group(db, actor=1, title="t", group_id=7)):
+        with pytest.raises(PermissionDeniedError):
+            service.add_watcher(db, user=_agent(30), flag_id=f.id, user_id=9)
+        assert 9 not in visibility.on_task_user_ids(db, f)
+    team = _raise_general(db, actor=1, title="t")
+    assert service.add_watcher(db, user=_agent(30), flag_id=team.id, user_id=9).user_id == 9
+
+
 def test_any_user_can_still_assign_a_team_or_everyone_task(db):
     f = _raise_general(db, actor=1, title="t")
     assert service.assign(db, user=_user(9), flag_id=f.id, assignee_id=9).assignee_id == 9
@@ -239,6 +266,14 @@ def test_admin_watcher_widening_that_waited_is_refused_by_permission(db, made_pr
     service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=8)   # still sees the task
     with pytest.raises(PermissionDeniedError):
         service.set_visibility(db, user=_admin(8), flag_id=f.id, visibility="everyone")
+
+
+def test_outsider_self_assign_that_waited_is_refused_once_the_task_is_private(db, made_private_during_the_wait):
+    f = _raise_general(db, actor=1, title="t")
+    with pytest.raises(NotFoundError, match=f"flag {f.id} not found"):
+        service.assign(db, user=_user(9), flag_id=f.id, assignee_id=9)
+    db.refresh(f)
+    assert f.assignee_id is None and 9 not in visibility.on_task_user_ids(db, f)
 
 
 def test_outsider_link_that_waited_is_refused_once_the_task_is_private(db, made_private_during_the_wait):

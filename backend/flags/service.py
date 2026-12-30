@@ -317,10 +317,11 @@ def get_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
 
 
 def _lock_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
-    """For a level change or a new entity link: two at once could leave a private task with
-    a lab link. Gates before the lock, so a hidden task answers not found without waiting,
-    and again after it, because the task may have been narrowed during the wait. Check
-    permissions and levels on the returned flag."""
+    """For a level change, a new entity link or a new assignee: two at once could leave a
+    private task with a lab link, or with an assignee nobody entitled chose. Gates before
+    the lock, so a hidden task answers not found without waiting, and again after it,
+    because the task may have been narrowed during the wait. Check permissions and
+    levels on the returned flag."""
     get_visible_flag(db, user, flag_id)
     _lock_flag(db, flag_id)
     return get_visible_flag(db, user, flag_id)
@@ -665,7 +666,7 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
 
 
 def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
-    flag = get_visible_flag(db, user, flag_id)
+    flag = _lock_visible_flag(db, user, flag_id)
     if not permissions.can_assign(user, flag, in_flag_group=_in_flag_group(db, user, flag)):
         raise PermissionDeniedError("not allowed to assign")
     _require_target_can_view(db, flag.entity_type, flag.entity_id, assignee_id, "assignment")
@@ -692,6 +693,9 @@ def add_watcher(db: Session, *, user, flag_id, user_id) -> FlagParticipant:
     flag = get_visible_flag(db, user, flag_id)
     if not permissions.can(user, "watch", flag):
         raise PermissionDeniedError("not allowed to watch")
+    # Adding a watcher shares a private or group task, which is a person's act.
+    if flag.visibility in visibility.RESTRICTED and getattr(user, "role", None) == "agent":
+        raise PermissionDeniedError("agents cannot add watchers to a private or group task")
     _require_target_can_view(db, flag.entity_type, flag.entity_id, user_id, "watching")
     existing = db.execute(
         select(FlagParticipant).where(FlagParticipant.flag_id == flag.id,

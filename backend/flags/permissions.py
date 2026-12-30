@@ -5,6 +5,7 @@ v1 rules:
   - change_type / change_status / resolve / close / reopen
         -> the flag's assignee, its raiser (created_by), or an admin
   - assign on a private or group task -> narrower, see can_assign
+  - watch on a private or group task -> not for agents, see service.add_watcher
   - change visibility -> people only, see can_change_visibility
 Internal-only is enforced by the host's auth (all users are staff). User-group
 permissions are a future swap of THIS function only (see spec §8).
@@ -31,15 +32,17 @@ def can(user, action: str, flag=None) -> bool:
 
 def can_assign(user, flag, *, in_flag_group: bool) -> bool:
     """Open on team and everyone tasks. On a private or group task the assignee may widen
-    it, so only its creator, its current assignee or a group member may name one: being
-    added as a watcher is not enough, for an admin either."""
+    it, so naming one is a person's act: the current assignee, plus the creator of a
+    private task or any member of a group task's group (its creator may have left).
+    Being added as a watcher is not enough, for an admin either."""
     if flag.visibility in ("team", "everyone"):
         return can(user, "assign", flag)
     uid = getattr(user, "id", None)
-    if uid is None:
+    if uid is None or getattr(user, "role", None) == "agent":
         return False
-    return (uid in (flag.created_by, flag.assignee_id)
-            or (flag.visibility == "group" and in_flag_group))
+    if flag.visibility == "group":
+        return in_flag_group or uid == flag.assignee_id
+    return uid in (flag.created_by, flag.assignee_id)
 
 
 def can_change_visibility(user, flag, *, in_flag_group: bool) -> bool:
