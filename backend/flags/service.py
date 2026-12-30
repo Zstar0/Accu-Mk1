@@ -237,6 +237,8 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
     if not permissions.can(user, "create", None):
         raise PermissionDeniedError("not allowed to create flags")
     _check_level(db, user, visibility, group_id, entity_type)
+    if ai_requested and getattr(user, "role", None) == "agent":
+        raise BadRequestError(_AGENT_ASKS_AI)
     actor_id = getattr(user, "id", None)
     if ai_requested and assignee_id is None:
         assignee_id = actor_id  # before the target guard below
@@ -372,6 +374,7 @@ def _valid_user_ids(db: Session, ids) -> list[int]:
 
 
 _relevant_flag_ids = visibility.member_flag_ids
+_AGENT_ASKS_AI = "agents cannot ask for AI work"
 _LEVELS = visibility.LEVELS  # for functions whose `visibility` parameter hides the module
 
 
@@ -707,9 +710,19 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
     return c
 
 
+def _clear_ai_request(db: Session, flag: FlagFlag, actor_id) -> None:
+    """Turn "AI do it" off, without committing. Does nothing when it is already off."""
+    if flag.ai_requested_at is None:
+        return
+    flag.ai_requested_at = None
+    flag.ai_requested_by = None
+    _audit(db, flag, actor_id, "ai_request_cleared")
+
+
 def _set_assignee(db: Session, user, flag: FlagFlag, assignee_id) -> None:
     """Check and write an assignee change, without committing. Pass a flag from
-    _lock_visible_flag. Raises before it writes anything."""
+    _lock_visible_flag. Raises before it writes anything. Unassigning also ends an AI
+    request, which has no AI to work it then; a new assignee's AI takes it over."""
     if not permissions.can_assign(user, flag, in_flag_group=_in_flag_group(db, user, flag)):
         raise PermissionDeniedError("not allowed to assign")
     _require_target_can_view(db, flag.entity_type, flag.entity_id, assignee_id, "assignment")
@@ -727,6 +740,8 @@ def _set_assignee(db: Session, user, flag: FlagFlag, assignee_id) -> None:
     _audit(db, flag, actor_id, "assigned" if assignee_id is not None else "unassigned",
            from_value=str(prev) if prev is not None else None,
            to_value=str(assignee_id) if assignee_id is not None else None)
+    if assignee_id is None:
+        _clear_ai_request(db, flag, actor_id)
 
 
 def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
@@ -1048,6 +1063,8 @@ def change_status(db: Session, *, user, flag_id, to_status, commit: bool = True)
     if from_status == "review" and to_status != "review":
         flag.needs_from_you = None
     _audit(db, flag, actor_id, "status_changed", from_value=from_status, to_value=to_status)
+    if to_status not in catalog.OPEN_STATES:
+        _clear_ai_request(db, flag, actor_id)  # finished: nothing left for an AI to do
     _commit_and_emit(db, commit=commit)
     db.refresh(flag)
     return flag
@@ -1078,23 +1095,28 @@ def set_due(db: Session, *, user, flag_id: int,
 def set_ai_request(db: Session, *, user, flag_id: int, on: bool) -> FlagFlag:
     """Turn "AI do it" on or off; no-op if unchanged. The task stays assigned to a person,
     whose AI works it: turning it on for an unassigned task assigns it to the caller,
-    under the same rule as assign."""
+    under the same rule as assign. Only a person may turn it on."""
     from flags.errors import ConflictError
     flag = _lock_visible_flag(db, user, flag_id)
+    if on and getattr(user, "role", None) == "agent":
+        raise PermissionDeniedError(_AGENT_ASKS_AI)
     if not permissions.can(user, "change_status", flag):
         raise PermissionDeniedError("not allowed to change the AI request")
-    if flag.status not in catalog.OPEN_STATES:
+    if on and flag.status not in catalog.OPEN_STATES:
         raise ConflictError(f"the task is {flag.status}")
     if (flag.ai_requested_at is not None) == on:
         return flag
     actor_id = getattr(user, "id", None)
-    if on and flag.assignee_id is None:
-        _set_assignee(db, user, flag, actor_id)
     now = datetime.utcnow()
-    flag.ai_requested_at = now if on else None
-    flag.ai_requested_by = actor_id if on else None
+    if on:
+        if flag.assignee_id is None:
+            _set_assignee(db, user, flag, actor_id)
+        flag.ai_requested_at = now
+        flag.ai_requested_by = actor_id
+        _audit(db, flag, actor_id, "ai_requested")
+    else:
+        _clear_ai_request(db, flag, actor_id)
     flag.updated_at = now
-    _audit(db, flag, actor_id, "ai_requested" if on else "ai_request_cleared")
     _commit_and_emit(db)
     db.refresh(flag)
     return flag

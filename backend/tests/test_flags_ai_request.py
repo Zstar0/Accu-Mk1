@@ -72,12 +72,60 @@ def test_a_finished_task_is_a_conflict(db, status):
     f = _raise_general(db, actor=1, title="t")                        # unassigned, so an assign would show
     service.change_status(db, user=_user(1), flag_id=f.id, to_status=status)
     _refused(db, f, _user(1), ConflictError, status)
-    g = _raise_general(db, actor=1, title="on", assignee=2)
-    service.set_ai_request(db, user=_user(1), flag_id=g.id, on=True)
-    service.change_status(db, user=_user(1), flag_id=g.id, to_status=status)
-    with pytest.raises(ConflictError):                                # nor off
-        service.set_ai_request(db, user=_user(1), flag_id=g.id, on=False)
-    assert g.ai_requested_at is not None
+    service.set_ai_request(db, user=_user(1), flag_id=f.id, on=False)  # already clear: a no-op
+    assert _events(db, f)[-1][1] == "status_changed"
+
+
+@pytest.mark.parametrize("status", ["resolved", "closed"])
+def test_finishing_a_task_ends_the_request_and_reopening_does_not_bring_it_back(db, status):
+    f = _raise_general(db, actor=1, title="t", assignee=2)
+    service.set_ai_request(db, user=_user(1), flag_id=f.id, on=True)
+    service.change_status(db, user=_user(2), flag_id=f.id, to_status="in_progress")
+    assert f.ai_requested_by == 1                                     # still open, still on
+    service.change_status(db, user=_user(2), flag_id=f.id, to_status=status)
+    assert f.ai_requested_at is None and f.ai_requested_by is None
+    service.change_status(db, user=_user(2), flag_id=f.id, to_status="open")
+    assert f.ai_requested_at is None and f.ai_requested_by is None
+    assert [e for e in _events(db, f) if e[1] == "ai_request_cleared"] == [(2, "ai_request_cleared", None)]
+
+
+def test_unassigning_clears_it_and_it_can_be_turned_on_again(db):
+    f = _raise_general(db, actor=1, title="t", assignee=2)
+    service.assign(db, user=_user(1), flag_id=f.id, assignee_id=None)  # off: nothing to clear
+    service.assign(db, user=_user(1), flag_id=f.id, assignee_id=2)
+    service.set_ai_request(db, user=_user(2), flag_id=f.id, on=True)
+    service.assign(db, user=_user(9), flag_id=f.id, assignee_id=None)
+    assert (f.assignee_id, f.ai_requested_at, f.ai_requested_by) == (None, None, None)
+    assert _events(db, f)[-2:] == [(9, "unassigned", None), (9, "ai_request_cleared", None)]
+    assert [e[1] for e in _events(db, f)].count("ai_request_cleared") == 1
+    service.set_ai_request(db, user=_user(1), flag_id=f.id, on=True)
+    assert (f.assignee_id, f.ai_requested_by) == (1, 1) and f.ai_requested_at is not None
+
+
+def test_reassigning_keeps_it_on(db):
+    f = _raise_general(db, actor=1, title="t", assignee=2)
+    service.set_ai_request(db, user=_user(2), flag_id=f.id, on=True)
+    service.assign(db, user=_user(1), flag_id=f.id, assignee_id=3)
+    assert (f.assignee_id, f.ai_requested_by) == (3, 2) and f.ai_requested_at is not None
+    assert _events(db, f)[-1] == (1, "assigned", "3")
+
+
+def test_an_agent_cannot_turn_it_on_but_may_turn_it_off(db):
+    f = _raise_general(db, actor=30, title="t")                       # raised by the agent
+    _refused(db, f, _agent(30), PermissionDeniedError, "agents cannot ask for AI work")
+    service.set_ai_request(db, user=_user(30), flag_id=f.id, on=True)
+    service.set_ai_request(db, user=_agent(30), flag_id=f.id, on=False)
+    assert f.ai_requested_at is None and _events(db, f)[-1] == (30, "ai_request_cleared", None)
+
+
+def test_an_agent_cannot_create_a_task_with_it_on(db):
+    for assignee in (None, 2):
+        with pytest.raises(BadRequestError, match="agents cannot ask for AI work"):
+            service.create_flag(db, user=_agent(30), entity_type=None, entity_id=None, type=GLOBAL_TYPE,
+                                title="t", assignee_id=assignee, ai_requested=True)
+    db.commit()
+    for model in (FlagFlag, FlagEvent, FlagParticipant):
+        assert db.execute(select(model)).first() is None
 
 
 def test_creator_of_an_unassigned_private_task_becomes_its_assignee(db):
@@ -94,12 +142,10 @@ def test_watcher_on_a_private_task_cannot_turn_it_on(db):
 
 
 def test_turning_it_on_does_not_get_round_the_group_assignment_rule(db):
-    GROUPS.update({1: {7}, 30: {7}})
+    GROUPS[1] = {7}
     left = _group(db, actor=1, title="t", group_id=7)
     GROUPS[1] = set()                                                 # the creator left the group
     _refused(db, left, _user(1), PermissionDeniedError, "not allowed to assign")
-    by_agent = _group(db, actor=30, title="t", group_id=7)
-    _refused(db, by_agent, _agent(30), PermissionDeniedError, "not allowed to assign")
 
 
 # As in test_flags_set_visibility.py: another writer commits while this one waits on the lock.
