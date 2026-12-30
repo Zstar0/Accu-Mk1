@@ -290,6 +290,22 @@ def get_flag(db: Session, flag_id: int) -> FlagFlag:
     return flag
 
 
+def _lock_flag_stmt(flag_id: int):
+    return select(FlagFlag).where(FlagFlag.id == flag_id).with_for_update()
+
+
+def _lock_flag(db: Session, flag_id: int) -> FlagFlag:
+    """Row-lock a flag until commit and reload its committed state. A level change and a
+    new entity link both take it before the lab-free check, or two requests at once could
+    leave a private task with a lab link. Gate with get_visible_flag first, so a hidden
+    task answers not found without waiting. SQLite ignores the lock."""
+    flag = db.execute(_lock_flag_stmt(flag_id).execution_options(populate_existing=True)
+                      ).scalar_one_or_none()
+    if flag is None:
+        raise NotFoundError(f"flag {flag_id} not found")
+    return flag
+
+
 def get_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
     """The point-read gate (spec §6.3). Same NotFoundError text as a missing flag, so a
     caller cannot tell "hidden" from "absent". The anchor and the task's own level must
@@ -861,6 +877,7 @@ def add_entity_link(db: Session, *, user, flag_id: int, entity_type: str,
     flag = get_visible_flag(db, user, flag_id)
     if not seams.is_registered(entity_type):
         raise BadRequestError(f"unknown entity_type {entity_type!r}")
+    flag = _lock_flag(db, flag.id)
     if flag.visibility in visibility.RESTRICTED and not visibility.is_lab_free(db, entity_type):
         raise BadRequestError(visibility.LAB_TIE_REFUSED)
     if not seams.can_view_entity(db, user, entity_type, str(entity_id)):
@@ -1006,6 +1023,7 @@ def set_visibility(db: Session, *, user, flag_id: int, visibility: str,
                      and flag.group_id in seams.resolve_membership(db, user)[0])
     if not permissions.can_change_visibility(user, flag, in_flag_group=in_flag_group):
         raise PermissionDeniedError("not allowed to change who can see this task")
+    flag = _lock_flag(db, flag.id)
     if (flag.visibility, flag.group_id) == (visibility, group_id):
         return flag
     _check_level(db, user, visibility, group_id, flag.entity_type,

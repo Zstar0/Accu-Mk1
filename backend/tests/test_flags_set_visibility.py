@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -159,6 +159,48 @@ def test_change_is_recorded_once_and_reaches_the_new_audience(db):
     assert sent[1]["audience"] == {"users": [1], "strict": True, "groups": [8]}
     assert sent[2]["audience"] == {"users": [1], "strict": True}
     assert (sent[2]["flag"]["visibility"], sent[2]["flag"]["group_id"]) == ("private", None)
+
+
+# SQLite has no row locks, so the race itself is not reproduced: these pin the mechanism.
+@pytest.fixture
+def calls(monkeypatch):
+    seen = []
+    for module, name in ((service, "_lock_flag"), (visibility, "is_lab_free")):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda *a, _real=real, _name=name:
+                            (seen.append(_name), _real(*a))[1])
+    return seen
+
+
+def test_level_change_locks_the_task_before_the_lab_check(db, calls):
+    f = _raise_general(db, actor=1, title="t")
+    service.add_entity_link(db, user=_user(1), flag_id=f.id, entity_type="document", entity_id="SOP-0001")
+    calls.clear()
+    service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="private")
+    assert calls == ["_lock_flag", "is_lab_free", "is_lab_free"]      # the anchor, then the link
+
+
+def test_entity_link_locks_the_task_before_the_lab_check(db, calls):
+    f = _private(db, actor=1, title="t")
+    calls.clear()
+    service.add_entity_link(db, user=_user(1), flag_id=f.id, entity_type="document", entity_id="SOP-0001")
+    assert calls == ["_lock_flag", "is_lab_free"]
+
+
+def test_the_lock_is_a_row_lock_on_postgres():
+    from sqlalchemy.dialects import postgresql
+    sql = str(service._lock_flag_stmt(1).compile(dialect=postgresql.dialect()))
+    assert sql.rstrip().endswith("FOR UPDATE") and "JOIN" not in sql
+
+
+def test_the_lock_reloads_the_row_and_404s_when_it_is_gone(db):
+    f = _raise_general(db, actor=1, title="t")
+    db.execute(update(FlagFlag).where(FlagFlag.id == f.id).values(visibility="private")
+               .execution_options(synchronize_session=False))
+    assert f.visibility == "team"                                     # the session's copy is stale
+    assert service._lock_flag(db, f.id).visibility == "private"
+    with pytest.raises(NotFoundError, match="flag 999 not found"):
+        service._lock_flag(db, 999)
 
 
 @pytest.fixture
