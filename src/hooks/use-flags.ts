@@ -29,6 +29,9 @@ import {
   addReaction,
   removeReaction,
   setDue,
+  setVisibility,
+  setAiRequest,
+  retitleFlag,
   searchFlags,
   entitySearch,
   armWatch,
@@ -37,6 +40,7 @@ import {
   type FlagTab,
   type ListFlagsParams,
   type FlagStatus,
+  type FlagVisibility,
   type CreateFlagBody,
   type ActivityPage,
   type ArmWatchBody,
@@ -246,6 +250,48 @@ export function useChangeStatus(flagId: number) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (toStatus: FlagStatus) => changeStatus(flagId, toStatus),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
+      invalidateListsAndSummary(qc)
+    },
+  })
+}
+
+/** Change who can see a task → thread + lists + summary. */
+export function useSetVisibility(flagId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      visibility,
+      group_id,
+    }: {
+      visibility: FlagVisibility
+      group_id?: number | null
+    }) => setVisibility(flagId, visibility, group_id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
+      invalidateListsAndSummary(qc)
+    },
+  })
+}
+
+/** Turn "AI do it" on or off → thread + lists + summary. */
+export function useSetAiRequest(flagId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) => setAiRequest(flagId, on),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
+      invalidateListsAndSummary(qc)
+    },
+  })
+}
+
+/** Rename → thread + lists + summary. */
+export function useRetitleFlag(flagId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (title: string) => retitleFlag(flagId, title),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
       invalidateListsAndSummary(qc)

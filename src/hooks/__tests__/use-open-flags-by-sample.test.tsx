@@ -65,6 +65,12 @@ function f(
     resolved_at: null,
     resolved_by: null,
     due_at: null,
+    visibility: 'team',
+    group_id: null,
+    ai_requested_at: null,
+    ai_requested_by: null,
+    needs_from_you: null,
+    ai_last_at: null,
     entity: sampleId
       ? {
           entity_type: entityType,

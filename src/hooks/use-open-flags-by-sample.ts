@@ -16,12 +16,9 @@
 
 import { useFlagsList } from '@/hooks/use-flags'
 import { useFlagTypesMap } from '@/services/flag-types'
+import { OPEN_STATUS_SET } from '@/components/flags/flag-status'
 import { flagTypeDef, type FlagTypeDef } from '@/components/flags/flag-catalog'
 import type { FlagResponse } from '@/lib/flags-api'
-
-// The states that still want attention (mirrors EntityFlagButton). The all_open
-// tab already returns only these, but we filter defensively.
-const OPEN_STATES = new Set(['open', 'in_progress', 'blocked'])
 
 // Dominant-severity order for the indicator color when several types are open
 // (blocker is the loudest). Matches EntityFlagButton's SEVERITY_ORDER.
@@ -81,7 +78,8 @@ export function buildRollupMap(
 ): Map<string, FlagRollup> {
   const groups = new Map<string, FlagResponse[]>()
   for (const flag of flags) {
-    if (!OPEN_STATES.has(flag.status)) continue
+    // The all_open tab already returns only open flags; filtered defensively.
+    if (!OPEN_STATUS_SET.has(flag.status)) continue
     const key = sampleKeyOf(flag)
     if (!key) continue
     const arr = groups.get(key)

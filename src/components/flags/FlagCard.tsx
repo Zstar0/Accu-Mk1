@@ -21,7 +21,7 @@ import {
 } from '@/components/flags/flag-users'
 import { relativeTime, dueLabel } from '@/components/flags/flag-format'
 import {
-  STATUS_LABELS,
+  statusLabel,
   STATUS_DOT,
   OPEN_STATUSES,
 } from '@/components/flags/flag-status'
@@ -71,7 +71,7 @@ export function FlagCard({
       : nameForUser(users, flag.assignee_id)
 
   const status = flag.status as FlagStatus
-  const statusLabel = STATUS_LABELS[status] ?? flag.status
+  const statusText = statusLabel(flag.status)
   const statusColor = STATUS_DOT[status] ?? '#94a3b8'
 
   // Due-date treatment: overdue only "counts" while the flag is still open.
@@ -144,14 +144,14 @@ export function FlagCard({
           </span>
           <span
             className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium text-foreground/80"
-            title={`Status: ${statusLabel}`}
+            title={`Status: ${statusText}`}
           >
             <span
               className="h-1.5 w-1.5 rounded-full"
               style={{ backgroundColor: statusColor }}
               aria-hidden
             />
-            {statusLabel}
+            {statusText}
           </span>
           {due && (
             <span

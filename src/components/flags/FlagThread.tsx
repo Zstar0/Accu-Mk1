@@ -72,7 +72,11 @@ import {
   mentionIdsInBody,
 } from '@/components/flags/mention-parse'
 import { formatDateTime, dueLabel } from '@/components/flags/flag-format'
-import { STATUS_LABELS, STATUS_DOT } from '@/components/flags/flag-status'
+import {
+  STATUS_LABELS,
+  STATUS_DOT,
+  statusLabel,
+} from '@/components/flags/flag-status'
 import { FlagAvatar } from '@/components/flags/FlagAvatar'
 import { FlagWatchers } from '@/components/flags/FlagWatchers'
 import { FlagLinkChips } from '@/components/flags/FlagLinkChips'
@@ -281,7 +285,7 @@ export function FlagThread({
       case 'unassigned':
         return `${actor} unassigned this`
       case 'status_changed':
-        return `Status → ${STATUS_LABELS[e.to_value as FlagStatus] ?? e.to_value} · ${actor}`
+        return `Status → ${statusLabel(e.to_value ?? '')} · ${actor}`
       case 'watcher_added':
         return `${actor} started watching`
       case 'watcher_removed':

@@ -18,7 +18,7 @@ import {
 import type { UserMap } from '@/components/flags/flag-users'
 import { formatDateTime, dueLabel } from '@/components/flags/flag-format'
 import {
-  STATUS_LABELS,
+  statusLabel,
   STATUS_DOT,
   OPEN_STATUSES,
 } from '@/components/flags/flag-status'
@@ -154,20 +154,20 @@ export function AssigneeCell({
 }
 
 export function StatusCell({ status }: { status: string }) {
-  const statusLabel = STATUS_LABELS[status as FlagStatus] ?? status
+  const label = statusLabel(status)
   const statusColor = STATUS_DOT[status as FlagStatus] ?? '#94a3b8'
   return (
     <div className="min-w-0">
       <span
         className="inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium text-foreground/80"
-        title={`Status: ${statusLabel}`}
+        title={`Status: ${label}`}
       >
         <span
           className="h-1.5 w-1.5 shrink-0 rounded-full"
           style={{ backgroundColor: statusColor }}
           aria-hidden
         />
-        <span className="truncate">{statusLabel}</span>
+        <span className="truncate">{label}</span>
       </span>
     </div>
   )

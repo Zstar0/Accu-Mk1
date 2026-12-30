@@ -13,7 +13,7 @@ import { dueLabel } from '@/components/flags/flag-format'
 
 export interface FlagFilterState {
   text: string
-  /** A `FlagStatus` slug, `'all_open'` (open ∪ in_progress ∪ blocked), or `'all'`. */
+  /** A `FlagStatus` slug, `'all_open'` (`OPEN_STATUSES`), or `'all'`. */
   status: string
   /** An entity-type slug (e.g. `sample`), `'general'` (null anchor), or `'all'`. */
   entityType: string

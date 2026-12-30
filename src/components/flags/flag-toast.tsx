@@ -12,7 +12,7 @@
  * because the SSE glue that raises toasts is a `.ts` module (no JSX).
  */
 import { entityMeta, entityLabel } from '@/components/flags/flag-entity'
-import { STATUS_LABELS, STATUS_DOT } from '@/components/flags/flag-status'
+import { statusLabel, STATUS_DOT } from '@/components/flags/flag-status'
 import type { FlagTypeDef } from '@/components/flags/flag-catalog'
 import type { FlagSnapshot } from '@/lib/flag-stream'
 import type { FlagStatus } from '@/lib/flags-api'
@@ -50,7 +50,7 @@ export function flagToastBody(
   const { Icon } = entityMeta(flag.entity_type)
   const entity = entityLabel(flag.entity_type, flag.entity_id)
   const status = flag.status as FlagStatus
-  const statusLabel = STATUS_LABELS[status] ?? flag.status
+  const label = statusLabel(flag.status)
   const statusColor = STATUS_DOT[status] ?? '#94a3b8'
 
   return (
@@ -83,7 +83,7 @@ export function flagToastBody(
             style={{ backgroundColor: statusColor }}
             aria-hidden
           />
-          {statusLabel}
+          {label}
         </span>
       </span>
     </div>

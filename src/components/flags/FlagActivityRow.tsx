@@ -1,6 +1,6 @@
 import { useAuthStore } from '@/store/auth-store'
 import { useUIStore } from '@/store/ui-store'
-import type { ActivityItem, FlagStatus } from '@/lib/flags-api'
+import type { ActivityItem } from '@/lib/flags-api'
 import { flagTypeDef } from '@/components/flags/flag-catalog'
 import { useFlagTypesMap } from '@/services/flag-types'
 import { useItemKindLabels } from '@/services/item-kinds'
@@ -13,7 +13,7 @@ import {
   avatarUrlForUser,
 } from '@/components/flags/flag-users'
 import { relativeTime } from '@/components/flags/flag-format'
-import { STATUS_LABELS } from '@/components/flags/flag-status'
+import { statusLabel } from '@/components/flags/flag-status'
 import { FlagAvatar } from '@/components/flags/FlagAvatar'
 import { activityVerb } from '@/components/flags/flag-activity'
 
@@ -41,7 +41,7 @@ export function FlagActivityRow({
         : nameForUser(users, item.actor_id)
   const verb = activityVerb(item, me, {
     nameOf: id => (id == null ? 'someone' : nameForUser(users, id)),
-    statusLabelOf: slug => STATUS_LABELS[slug as FlagStatus] ?? slug,
+    statusLabelOf: statusLabel,
   })
   const entity = entityDisplayLabel(item.flag, kindLabels)
   // No second argument without returnTo: the store treats a present
