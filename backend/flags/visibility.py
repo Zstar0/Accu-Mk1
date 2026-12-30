@@ -8,7 +8,9 @@ service.get_visible_flag, which also apply the anchor's own visibility.
 """
 from __future__ import annotations
 
-from sqlalchemy import and_, or_, select
+from typing import Optional
+
+from sqlalchemy import ColumnElement, Select, and_, or_, select
 from sqlalchemy.orm import Session
 
 from flags import seams
@@ -20,7 +22,7 @@ RESTRICTED = ("private", "group")
 _OPEN = tuple(level for level in LEVELS if level not in RESTRICTED)
 
 
-def member_flag_ids(user_id: int):
+def member_flag_ids(user_id: int) -> Select:
     """Flags the user is the assignee/creator/participant of (a Select of ids)."""
     return select(FlagFlag.id).where(or_(
         FlagFlag.assignee_id == user_id,
@@ -31,14 +33,15 @@ def member_flag_ids(user_id: int):
 
 
 def on_task_user_ids(db: Session, flag: FlagFlag) -> list[int]:
-    """Creator, assignee and participants of one flag, as sorted unique ids."""
+    """Creator, assignee and participants of one flag, as sorted unique ids.
+    Reads participants from the database: flush participant changes before calling."""
     ids = set(db.execute(select(FlagParticipant.user_id)
                          .where(FlagParticipant.flag_id == flag.id)).scalars())
     ids.update((flag.created_by, flag.assignee_id))
     return sorted(ids - {None})
 
 
-def clause(db: Session, user):
+def clause(db: Session, user) -> ColumnElement[bool]:
     """SQL predicate over FlagFlag, the list form of `can_see`."""
     is_open = FlagFlag.visibility.in_(_OPEN)
     uid = getattr(user, "id", None)
@@ -62,3 +65,17 @@ def can_see(db: Session, user, flag: FlagFlag) -> bool:
     if uid in on_task_user_ids(db, flag):
         return True
     return flag.visibility == "group" and flag.group_id in seams.resolve_membership(db, user)[0]
+
+
+def audience(db: Session, flag: FlagFlag) -> Optional[dict]:
+    """Who a live event on this flag may reach, or None when its level adds no limit.
+    `strict` tells the bus that an admin role grants nothing."""
+    if flag.visibility in _OPEN:
+        return None
+    # Production sessions do not autoflush: without this, a watcher added or removed
+    # by the current change would be missing from, or still in, the list.
+    db.flush()
+    aud: dict = {"users": on_task_user_ids(db, flag), "strict": True}
+    if flag.visibility == "group":
+        aud["groups"] = [] if flag.group_id is None else [flag.group_id]
+    return aud

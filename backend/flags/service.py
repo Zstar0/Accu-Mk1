@@ -103,12 +103,23 @@ def _flag_summary(flag) -> dict:
     }
 
 
+def _audience(db, flag) -> Optional[dict]:
+    """Live-event audience: the task's own level, else its anchor's."""
+    restricted = visibility.audience(db, flag)
+    if restricted is not None:
+        return restricted
+    return seams.resolve_audience(db, flag.entity_type, flag.entity_id)
+
+
 def _audit(db, flag, actor_id, event_type, *, from_value=None, to_value=None, details=None):
     """Write the audit row now; STAGE the sink event to fire after commit.
 
     Accepts a FlagFlag object (preferred — enables the summary) so the emitted
     event can carry a post-mutation snapshot. Pass the object, not the id.
     """
+    # Before db.add(row): this can flush, and a row flushed before it is staged
+    # never gets its event_id stamped on the commit=False path.
+    audience = _audience(db, flag)
     row = FlagEvent(flag_id=flag.id, actor_id=actor_id, event_type=event_type,
                     from_value=from_value, to_value=to_value, details=details)
     db.add(row)
@@ -118,7 +129,7 @@ def _audit(db, flag, actor_id, event_type, *, from_value=None, to_value=None, de
         "from_value": from_value, "to_value": to_value, "details": details or {},
         "event_id": None,                 # filled in post-commit from row.id
         "flag": _flag_summary(flag),
-        "audience": seams.resolve_audience(db, flag.entity_type, flag.entity_id),
+        "audience": audience,
     }))
 
 
@@ -759,7 +770,7 @@ def _emit_reaction(db: Session, comment: FlagComment, actor_id, emoji: str, acti
         "comment_id": comment.id, "emoji": emoji, "action": action,
         "actor_id": actor_id, "from_value": None, "to_value": None,
         "details": {}, "event_id": None, "flag": _flag_summary(flag),
-        "audience": seams.resolve_audience(db, flag.entity_type, flag.entity_id),
+        "audience": _audience(db, flag),
     })
 
 

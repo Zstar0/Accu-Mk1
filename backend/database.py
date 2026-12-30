@@ -1405,9 +1405,8 @@ def _run_migrations():
         # IF-NOT-EXISTS flag_flags create (which never re-runs once the table
         # exists): Postgres rejects a new status until the named CHECK is
         # replaced. Keep exactly one such statement, or each boot would narrow
-        # the CHECK before widening it. Postgres-only; on the SQLite test path
-        # it fails and is swallowed per-statement, so tests cannot catch a
-        # missing status.
+        # the CHECK before widening it. Postgres-only. SQLite tests never
+        # exercise it; test_postgres_check_admits_review pins the text.
         """
         ALTER TABLE flag_flags
             DROP CONSTRAINT IF EXISTS flag_flags_status_check,

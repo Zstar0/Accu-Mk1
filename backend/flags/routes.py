@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import List, Optional
 
 from fastapi import (
@@ -14,7 +15,7 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from auth import get_current_user, require_admin
-from database import get_db
+from database import SessionLocal, get_db
 from flags import kinds_service, recurring, seams, service, types_service, watches
 from flags.bus import BUS
 from flags.errors import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
@@ -197,20 +198,45 @@ def _frame(event: dict) -> str:
     return frame + f"event: {payload['event_type']}\ndata: {json.dumps(payload)}\n\n"
 
 
+MEMBERSHIP_REFRESH_SECONDS = 60
+
+
+def _current_membership(user_id) -> tuple[frozenset, bool]:
+    """(group ids, is_admin) for an open stream, read again from the database. Sync: call it
+    through asyncio.to_thread. A missing user or a failed read grants nothing; the next
+    refresh restores it."""
+    try:
+        db = SessionLocal()
+        try:
+            user = seams.load_user(db, user_id)
+            return (frozenset(), False) if user is None else seams.resolve_membership(db, user)
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 : a failed read must not end the stream
+        logger.warning("flags.stream_membership_refresh_failed user_id=%s", user_id, exc_info=True)
+        return frozenset(), False
+
+
 @router.get("/stream")
 async def stream(request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     if not isinstance(db, Session):
         gids, adm = frozenset(), False
     else:
-        gids, adm = seams.resolve_membership(db, user)
-    sub = BUS.subscribe(getattr(user, "id", None), group_ids=gids, is_admin=adm)
+        gids, adm = await asyncio.to_thread(seams.resolve_membership, db, user)
+    user_id = getattr(user, "id", None)   # read now: the request's session is not ours in gen()
+    sub = BUS.subscribe(user_id, group_ids=gids, is_admin=adm)
 
     async def gen():
+        refresh_at = time.monotonic() + MEMBERSHIP_REFRESH_SECONDS
         yield ": connected\n\n"
         try:
             while True:
                 if await request.is_disconnected():
                     break
+                # Every pass, not only on a keepalive: a busy stream never times out.
+                if time.monotonic() >= refresh_at:
+                    sub.refresh(*await asyncio.to_thread(_current_membership, user_id))
+                    refresh_at = time.monotonic() + MEMBERSHIP_REFRESH_SECONDS
                 try:
                     event = await asyncio.wait_for(sub.get(), timeout=15.0)
                 except asyncio.TimeoutError:

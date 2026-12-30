@@ -284,7 +284,7 @@ _MEMBERSHIP_RESOLVER = None
 
 def set_membership_resolver(fn) -> None:
     """Host hook: fn(db, user) -> (frozenset[group_id], is_admin). The SSE stream route
-    calls resolve_membership once per connection."""
+    calls resolve_membership on connect, then about once a minute."""
     global _MEMBERSHIP_RESOLVER
     _MEMBERSHIP_RESOLVER = fn
 
