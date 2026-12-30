@@ -26,8 +26,8 @@ from flags.schemas import (
     ArmWatchRequest, EntitySearchHit, FlagItemKindCreate, FlagItemKindResponse,
     FlagItemKindUpdate, FlagRecurringCreate, FlagRecurringResponse,
     FlagRecurringUpdate, FlagSearchHit, FlagTypeCreate, FlagTypeResponse, FlagTypeUpdate,
-    ReactionAggregate, StatusRequest, SummaryResponse, WatchResponse,
-    VisibilityRequest, WatcherOut, WatcherRequest,
+    HandbackRequest, ReactionAggregate, RetitleRequest, StatusRequest, SummaryResponse,
+    WatchResponse, VisibilityRequest, WatcherOut, WatcherRequest,
 )
 
 router = APIRouter(prefix="/api/flags", tags=["flags"])
@@ -549,6 +549,14 @@ def get_flag(flag_id: int, db: Session = Depends(get_db), user=Depends(get_curre
         raise _http(e)
 
 
+@router.patch("/{flag_id}", response_model=FlagResponse)
+def retitle(flag_id: int, req: RetitleRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        return _with_entity(db, service.retitle(db, user=user, flag_id=flag_id, title=req.title))
+    except Exception as e:
+        raise _http(e)
+
+
 @router.post("/{flag_id}/read", status_code=204)
 def mark_read(flag_id: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
     try:
@@ -579,6 +587,16 @@ def assign(flag_id: int, req: AssignRequest, db: Session = Depends(get_db), user
 def change_status(flag_id: int, req: StatusRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
     try:
         return FlagResponse.model_validate(service.change_status(db, user=user, flag_id=flag_id, to_status=req.to_status))
+    except Exception as e:
+        raise _http(e)
+
+
+@router.post("/{flag_id}/handback", response_model=FlagResponse)
+def handback(flag_id: int, req: HandbackRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        return _with_entity(db, service.handback(db, user=user, flag_id=flag_id, comment=req.comment,
+                                                 needs_from_you=req.needs_from_you,
+                                                 document_code=req.document_code))
     except Exception as e:
         raise _http(e)
 

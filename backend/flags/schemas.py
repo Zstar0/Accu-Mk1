@@ -52,6 +52,16 @@ class StatusRequest(BaseModel):
     to_status: FlagStatus
 
 
+class HandbackRequest(BaseModel):
+    comment: str
+    needs_from_you: str = Field(min_length=1, max_length=500)
+    document_code: Optional[str] = None
+
+
+class RetitleRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+
+
 class WatcherRequest(BaseModel):
     user_id: int
 

@@ -662,7 +662,7 @@ def summary(db: Session, *, user_id: int, user=None) -> dict:
 
 
 def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
-                event_details=None) -> FlagComment:
+                event_details=None, commit: bool = True) -> FlagComment:
     """A mention notifies the user and adds them as a watcher. On a private or group task
     it only notifies: a watcher row would outlast their group membership. There, whoever
     cannot already see the task is left out and listed on the returned comment as
@@ -704,7 +704,7 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
     if event_details:
         details.update(event_details)
     _audit(db, flag, actor_id, "commented", details=details)
-    _commit_and_emit(db)
+    _commit_and_emit(db, commit=commit)
     db.refresh(c)
     c.dropped_mentions = dropped
     return c
@@ -949,7 +949,7 @@ def _link_attachments(db: Session, flag_id: int, comment_id: int, body: str) -> 
 
 # --- entity reference links (Phase 2 slice 2) ---------------------------
 def add_entity_link(db: Session, *, user, flag_id: int, entity_type: str,
-                    entity_id: str) -> FlagEntityLink:
+                    entity_id: str, commit: bool = True) -> FlagEntityLink:
     """Attach a navigational 'related item' to a flag. NOT a rollup anchor."""
     flag = _lock_visible_flag(db, user, flag_id)
     if not seams.is_registered(entity_type):
@@ -970,7 +970,7 @@ def add_entity_link(db: Session, *, user, flag_id: int, entity_type: str,
     db.add(link)
     _audit(db, flag, getattr(user, "id", None), "entity_link_added",
            to_value=f"{entity_type}:{entity_id}")
-    _commit_and_emit(db)
+    _commit_and_emit(db, commit=commit)
     db.refresh(link)
     return link
 
@@ -1066,6 +1066,62 @@ def change_status(db: Session, *, user, flag_id, to_status, commit: bool = True)
     if to_status not in catalog.OPEN_STATES:
         _clear_ai_request(db, flag, actor_id)  # finished: nothing left for an AI to do
     _commit_and_emit(db, commit=commit)
+    db.refresh(flag)
+    return flag
+
+
+def handback(db: Session, *, user, flag_id: int, comment: str, needs_from_you: str,
+             document_code: Optional[str] = None) -> FlagFlag:
+    """Finish work on a task and give it to its person for review, with the one thing
+    needed from them. All of it lands in one commit, or none of it does."""
+    from flags.errors import ConflictError
+    flag = _lock_visible_flag(db, user, flag_id)
+    if not permissions.can(user, "change_status", flag):
+        raise PermissionDeniedError("not allowed to hand back this task")
+    if not catalog.is_legal_transition(flag.status, "review"):
+        raise ConflictError(f"illegal transition {flag.status} -> review")
+    needs = (needs_from_you or "").strip()
+    if not needs:
+        raise BadRequestError("needs_from_you required")
+    if not comment or not comment.strip():
+        raise BadRequestError("comment body required")
+    code = None
+    if document_code is not None:
+        code = document_code.strip()
+        if (not seams.can_view_entity(db, user, "document", code)
+                or seams.resolve_context(db, "document", code) is None):
+            raise NotFoundError(f"document {code!r} not found")
+    try:
+        add_comment(db, user=user, flag_id=flag_id, body=comment, commit=False)
+        if code is not None and not any(
+                (link.entity_type, link.entity_id) == ("document", code)
+                for link in list_entity_links(db, flag_id)):
+            add_entity_link(db, user=user, flag_id=flag_id, entity_type="document",
+                            entity_id=code, commit=False)
+        # After the link: add_entity_link reloads the row, which drops unflushed changes.
+        flag.needs_from_you = needs
+        _clear_ai_request(db, flag, getattr(user, "id", None))
+        return change_status(db, user=user, flag_id=flag_id, to_status="review")
+    except Exception:
+        db.rollback()  # or the caller's next commit would save the first half
+        raise
+
+
+def retitle(db: Session, *, user, flag_id: int, title: str) -> FlagFlag:
+    """Rename a task; no-op if unchanged. Same permission as a status change."""
+    flag = _lock_visible_flag(db, user, flag_id)
+    if not permissions.can(user, "change_status", flag):
+        raise PermissionDeniedError("not allowed to rename this task")
+    title = (title or "").strip()
+    if not title:
+        raise BadRequestError("title required")
+    if flag.title == title:
+        return flag
+    old = flag.title
+    flag.title = title
+    flag.updated_at = datetime.utcnow()
+    _audit(db, flag, getattr(user, "id", None), "retitled", from_value=old, to_value=title)
+    _commit_and_emit(db)
     db.refresh(flag)
     return flag
 
