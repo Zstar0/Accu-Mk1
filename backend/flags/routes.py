@@ -27,7 +27,7 @@ from flags.schemas import (
     FlagItemKindUpdate, FlagRecurringCreate, FlagRecurringResponse,
     FlagRecurringUpdate, FlagSearchHit, FlagTypeCreate, FlagTypeResponse, FlagTypeUpdate,
     ReactionAggregate, StatusRequest, SummaryResponse, WatchResponse,
-    WatcherOut, WatcherRequest,
+    VisibilityRequest, WatcherOut, WatcherRequest,
 )
 
 router = APIRouter(prefix="/api/flags", tags=["flags"])
@@ -584,6 +584,16 @@ def set_due(flag_id: int, req: DueRequest, db: Session = Depends(get_db), user=D
     try:
         return _with_entity(db, service.set_due(db, user=user, flag_id=flag_id,
                                                 due_at=req.due_at), FlagResponse)
+    except Exception as e:
+        raise _http(e)
+
+
+@router.post("/{flag_id}/visibility", response_model=FlagResponse)
+def set_visibility(flag_id: int, req: VisibilityRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        return _with_entity(db, service.set_visibility(db, user=user, flag_id=flag_id,
+                                                       visibility=req.visibility,
+                                                       group_id=req.group_id), FlagResponse)
     except Exception as e:
         raise _http(e)
 

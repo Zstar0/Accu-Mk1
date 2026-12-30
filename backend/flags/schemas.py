@@ -29,6 +29,11 @@ class DueRequest(BaseModel):
     due_at: Optional[datetime] = None
 
 
+class VisibilityRequest(BaseModel):
+    visibility: Literal["private", "group", "team", "everyone"]
+    group_id: Optional[int] = None
+
+
 class CommentRequest(BaseModel):
     body: str
     mention_ids: List[int] = Field(default_factory=list)

@@ -34,11 +34,10 @@ LAB_ANCHOR_TEAM_ONLY = ("A task tied to a sample, order or worksheet is always v
 
 def is_lab_free(db: Session, entity_type: Optional[str]) -> bool:
     """May a RESTRICTED task carry this anchor or link? No anchor, a pure item kind
-    (one that is not also a registered entity) or an allow-listed type."""
+    (active or retired, but not also a registered entity) or an allow-listed type."""
     if entity_type is None or entity_type in LAB_FREE_ENTITY_TYPES:
         return True
-    return (not seams.is_registered(entity_type)
-            and seams.resolve_virtual_kind(db, entity_type) is not None)
+    return seams.resolve_virtual_kind(db, entity_type, active_only=False) is not None
 
 
 def member_flag_ids(user_id: int) -> Select:

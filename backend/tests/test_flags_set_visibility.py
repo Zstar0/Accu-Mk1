@@ -1,0 +1,206 @@
+"""Changing an existing task's level: who may, what is refused, what is recorded."""
+import os, sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from flags import kinds_service, seams, service, visibility
+from flags.errors import BadRequestError, NotFoundError, PermissionDeniedError
+from flags.models import FlagEvent, FlagFlag
+from tests.flags_workspace_support import (
+    GLOBAL_TYPE, GROUPS, _admin, _agent, _group, _private, _raise, _raise_general, _user, make_db,
+)
+
+
+@pytest.fixture
+def db():
+    yield from make_db()
+
+
+def _changes(db, flag):
+    return [(e.actor_id, e.from_value, e.to_value) for e in db.execute(
+        select(FlagEvent).where(FlagEvent.flag_id == flag.id,
+                                FlagEvent.event_type == "visibility_changed")
+        .order_by(FlagEvent.id)).scalars()]
+
+
+def test_creator_narrows_to_private_and_others_lose_it(db):
+    f = _raise_general(db, actor=1, title="t")
+    service.add_comment(db, user=_user(9), flag_id=f.id, body="i can see this")  # does not put 9 on the task
+    service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="private")
+    with pytest.raises(NotFoundError, match=f"flag {f.id} not found"):
+        service.add_comment(db, user=_user(9), flag_id=f.id, body="again")
+    with pytest.raises(NotFoundError):
+        service.change_status(db, user=_user(9), flag_id=f.id, to_status="in_progress")
+
+
+def test_admin_may_change_a_team_task_but_not_a_private_one(db):
+    f = _raise_general(db, actor=1, title="t")
+    service.set_visibility(db, user=_admin(8), flag_id=f.id, visibility="everyone")
+    service.set_visibility(db, user=_admin(8), flag_id=f.id, visibility="team")
+    p = _private(db, actor=1, title="p")
+    with pytest.raises(NotFoundError):                                # cannot even see it
+        service.set_visibility(db, user=_admin(8), flag_id=p.id, visibility="team")
+    service.add_watcher(db, user=_user(1), flag_id=p.id, user_id=8)
+    with pytest.raises(PermissionDeniedError):                        # sees it as a watcher, still may not
+        service.set_visibility(db, user=_admin(8), flag_id=p.id, visibility="team")
+
+
+def test_only_creator_or_assignee_changes_a_team_task(db):
+    f = _raise_general(db, actor=1, title="t", assignee=2)
+    with pytest.raises(PermissionDeniedError):
+        service.set_visibility(db, user=_user(3), flag_id=f.id, visibility="everyone")
+    assert service.set_visibility(db, user=_user(2), flag_id=f.id,
+                                  visibility="everyone").visibility == "everyone"
+
+
+def test_agents_never_change_visibility(db):
+    f = _raise_general(db, actor=30, title="t")                       # raised by the agent itself
+    with pytest.raises(PermissionDeniedError):
+        service.set_visibility(db, user=_agent(30), flag_id=f.id, visibility="everyone")
+    GROUPS[30] = {7}
+    g = _group(db, actor=1, title="g", group_id=7, assignee=30)       # assignee and member
+    with pytest.raises(PermissionDeniedError):
+        service.set_visibility(db, user=_agent(30), flag_id=g.id, visibility="team")
+
+
+def test_cannot_narrow_a_task_that_links_a_sample(db):
+    GROUPS[1] = {7}
+    f = _raise_general(db, actor=1, title="t")
+    service.add_entity_link(db, user=_user(1), flag_id=f.id, entity_type="document", entity_id="SOP-0001")
+    service.add_entity_link(db, user=_user(1), flag_id=f.id, entity_type="sample", entity_id="P-1")
+    for kw in ({"visibility": "private"}, {"visibility": "group", "group_id": 7}):
+        with pytest.raises(BadRequestError, match="can't be tied to a sample"):
+            service.set_visibility(db, user=_user(1), flag_id=f.id, **kw)
+    assert db.get(FlagFlag, f.id).visibility == "team" and _changes(db, f) == []
+    # Only the anchor matters for everyone.
+    assert service.set_visibility(db, user=_user(1), flag_id=f.id,
+                                  visibility="everyone").visibility == "everyone"
+
+
+def test_document_link_does_not_block_private(db):
+    f = _raise_general(db, actor=1, title="t")
+    service.add_entity_link(db, user=_user(1), flag_id=f.id, entity_type="document", entity_id="SOP-0001")
+    assert service.set_visibility(db, user=_user(1), flag_id=f.id,
+                                  visibility="private").visibility == "private"
+
+
+def test_a_task_on_a_lab_item_stays_team(db):
+    GROUPS[1] = {7}
+    f = _raise(db, actor=1, title="t")
+    for kw, text in (({"visibility": "everyone"}, visibility.LAB_ANCHOR_TEAM_ONLY),
+                     ({"visibility": "private"}, visibility.LAB_TIE_REFUSED),
+                     ({"visibility": "group", "group_id": 7}, visibility.LAB_TIE_REFUSED)):
+        with pytest.raises(BadRequestError) as e:
+            service.set_visibility(db, user=_user(1), flag_id=f.id, **kw)
+        assert str(e.value) == text
+    assert db.get(FlagFlag, f.id).visibility == "team"
+
+
+def test_a_task_on_a_retired_kind_can_be_made_private(db):
+    kinds_service.seed_builtins(db)
+    f = service.create_flag(db, user=_user(1), entity_type="general_task", entity_id=None,
+                            type=GLOBAL_TYPE, title="t")
+    seams.register_entity("order", label=lambda d, e: e, deep_link=lambda e: "/",
+                          can_flag=lambda u, e: True)
+    for slug in ("general_task", "order"):
+        kinds_service.set_active(db, kinds_service.get_kind_by_slug(db, slug).id, False)
+    assert service.set_visibility(db, user=_user(1), flag_id=f.id,
+                                  visibility="private").visibility == "private"
+    assert visibility.is_lab_free(db, "order") is False               # the registered entity still wins
+    with pytest.raises(BadRequestError, match="unknown entity_type"):  # still takes no new tasks
+        service.create_flag(db, user=_user(1), entity_type="general_task", entity_id=None,
+                            type=GLOBAL_TYPE, title="t2")
+
+
+def test_moving_to_a_group_needs_membership(db):
+    f = _raise_general(db, actor=1, title="t")
+    with pytest.raises(BadRequestError):
+        service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="group")
+    with pytest.raises(BadRequestError):
+        service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="team", group_id=7)
+    for outsider in (_user(1), _admin(8)):                            # an admin is not a member either
+        with pytest.raises(PermissionDeniedError, match="not a member of that group"):
+            service.set_visibility(db, user=outsider, flag_id=f.id, visibility="group", group_id=7)
+    GROUPS[1] = {7}
+    service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="group", group_id=7)
+    assert (f.visibility, f.group_id) == ("group", 7)
+
+
+def test_group_member_can_change_a_group_task(db):
+    GROUPS[1] = {7}; GROUPS[4] = {7}
+    f = _group(db, actor=1, title="t", group_id=7)
+    service.set_visibility(db, user=_user(4), flag_id=f.id, visibility="team")
+    assert db.get(FlagFlag, f.id).visibility == "team" and db.get(FlagFlag, f.id).group_id is None
+
+
+def test_group_task_creator_outside_the_group_may_not_but_the_assignee_may(db):
+    f = _group(db, actor=1, title="t", group_id=7, assignee=2)
+    with pytest.raises(PermissionDeniedError):
+        service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="team")
+    assert service.set_visibility(db, user=_user(2), flag_id=f.id, visibility="team").visibility == "team"
+
+
+def test_change_is_recorded_once_and_reaches_the_new_audience(db):
+    GROUPS[1] = {7, 8}
+    f = _raise_general(db, actor=1, title="t")
+    seams.EVENT_SINK.events.clear()
+    for group_id in (7, 8, 8):                                        # the repeat changes nothing
+        service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="group", group_id=group_id)
+    service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="private")
+    assert _changes(db, f) == [(1, "team", "group:7"), (1, "group:7", "group:8"),
+                               (1, "group:8", "private")]
+    sent = seams.EVENT_SINK.events
+    assert [e["event_type"] for e in sent] == ["visibility_changed"] * 3
+    assert sent[1]["audience"] == {"users": [1], "strict": True, "groups": [8]}
+    assert sent[2]["audience"] == {"users": [1], "strict": True}
+    assert (sent[2]["flag"]["visibility"], sent[2]["flag"]["group_id"]) == ("private", None)
+
+
+@pytest.fixture
+def client():
+    from fastapi.testclient import TestClient
+    from main import app
+    from auth import get_current_user
+    from database import get_db, Base
+    import models  # noqa: F401  (register FlagType on Base)
+    import flags.models  # noqa: F401
+    from flags import seams, types_service
+    seams.set_event_sink(seams.InMemoryEventSink())
+    seams.register_mk1_entities()
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    shared = Session()
+    types_service.seed_builtins(shared)
+
+    def _db():
+        yield shared
+    prev_db = app.dependency_overrides.get(get_db)
+    prev_user = app.dependency_overrides.get(get_current_user)
+    app.dependency_overrides[get_db] = _db
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=42, role="standard", email="t@x.t")
+    tc = TestClient(app)
+    tc.db = shared  # tests seed LIMS rows through the shared session
+    yield tc
+    app.dependency_overrides.pop(get_db, None) if prev_db is None else app.dependency_overrides.__setitem__(get_db, prev_db)
+    app.dependency_overrides.pop(get_current_user, None) if prev_user is None else app.dependency_overrides.__setitem__(get_current_user, prev_user)
+    shared.close()
+
+
+def test_route_returns_the_new_level(client):
+    fid = client.post("/api/flags", json={"entity_type": None, "entity_id": None,
+                                          "type": GLOBAL_TYPE, "title": "t"}).json()["id"]
+    r = client.post(f"/api/flags/{fid}/visibility", json={"visibility": "private"})
+    assert r.status_code == 200 and r.json()["visibility"] == "private"
+    assert client.post(f"/api/flags/{fid}/visibility", json={"visibility": "secret"}).status_code == 422
+    r = client.post(f"/api/flags/{fid}/visibility", json={"visibility": "group", "group_id": 7})
+    assert r.status_code == 403
+    last = client.get(f"/api/flags/{fid}").json()["events"][-1]
+    assert (last["event_type"], last["from_value"], last["to_value"]) == ("visibility_changed", "team", "private")

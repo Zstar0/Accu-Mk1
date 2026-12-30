@@ -314,8 +314,9 @@ def resolve_descendants(db: Session, entity_type: str, entity_id: str) -> list:
 
 
 # --- virtual item kinds (Phase 2 slice 7) --------------------------------
-def resolve_virtual_kind(db: Session, entity_type: str):
+def resolve_virtual_kind(db: Session, entity_type: str, *, active_only: bool = True):
     """Return the active FlagItemKind row for `entity_type`, or None.
+    `active_only=False` also finds a retired kind, for tasks that already sit on it.
 
     A "virtual kind" is a user-managed category (general_task, purchase_task, …)
     a flag anchors to WITHOUT a registered entity seam and WITHOUT a Mk1 row —
@@ -336,12 +337,10 @@ def resolve_virtual_kind(db: Session, entity_type: str):
         return None
     from sqlalchemy import select
     from models import FlagItemKind
-    return db.execute(
-        select(FlagItemKind).where(
-            FlagItemKind.slug == entity_type,
-            FlagItemKind.is_active.is_(True),
-        )
-    ).scalar_one_or_none()
+    stmt = select(FlagItemKind).where(FlagItemKind.slug == entity_type)
+    if active_only:
+        stmt = stmt.where(FlagItemKind.is_active.is_(True))
+    return db.execute(stmt).scalar_one_or_none()
 
 
 # --- user provider -------------------------------------------------------

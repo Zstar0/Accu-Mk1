@@ -155,13 +155,16 @@ def test_raised_event_already_carries_the_level(db):
         assert e["audience"]["strict"] is True and set(e["audience"]["users"]) <= {1, 2}
 
 
-def test_group_with_tasks_cannot_be_deleted(db):
+@pytest.mark.parametrize("status", ["open", "resolved", "closed"])
+def test_group_with_tasks_cannot_be_deleted(db, status):
     from groups import service as groups_service
     from groups.errors import ConflictError
     from groups.models import UserGroup
     g = groups_service.create_group(db, slug="leadership", name="Leadership", description=None)
     GROUPS[1] = {g.id}
-    _new(db, _user(1), visibility="group", group_id=g.id)
+    f = _new(db, _user(1), visibility="group", group_id=g.id)
+    if status != "open":
+        service.change_status(db, user=_user(1), flag_id=f.id, to_status=status)
     with pytest.raises(ConflictError, match="group has tasks; move them first"):
         groups_service.delete_group(db, g.id)
     assert db.get(UserGroup, g.id) is not None

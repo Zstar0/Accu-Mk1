@@ -189,8 +189,10 @@ def _commit_and_emit(db, *, commit: bool = True):
     emit_pending_events(db)
 
 
-def _check_level(db: Session, user, level: str, group_id: Optional[int], entity_type) -> None:
-    """May this user create a task at this level on this anchor? Raises if not."""
+def _check_level(db: Session, user, level: str, group_id: Optional[int], entity_type,
+                 link_types=()) -> None:
+    """May this user put a task with this anchor and these entity links at this level?
+    Raises if not. Links only matter for the RESTRICTED levels."""
     if level not in visibility.LEVELS:
         raise BadRequestError(f"unknown visibility {level!r}")
     if level != "team" and getattr(user, "role", None) == "agent":
@@ -200,6 +202,9 @@ def _check_level(db: Session, user, level: str, group_id: Optional[int], entity_
     if level != "team" and not visibility.is_lab_free(db, entity_type):
         raise BadRequestError(visibility.LAB_TIE_REFUSED if level in visibility.RESTRICTED
                               else visibility.LAB_ANCHOR_TEAM_ONLY)
+    if level in visibility.RESTRICTED and not all(
+            visibility.is_lab_free(db, t) for t in link_types):
+        raise BadRequestError(visibility.LAB_TIE_REFUSED)
     if level == "group":
         if group_id is None:
             raise BadRequestError("visibility 'group' needs a group_id")
@@ -990,3 +995,31 @@ def set_due(db: Session, *, user, flag_id: int,
     _commit_and_emit(db)
     db.refresh(flag)
     return flag
+
+
+def set_visibility(db: Session, *, user, flag_id: int, visibility: str,
+                   group_id: Optional[int] = None) -> FlagFlag:
+    """Change who can see a task; no-op if unchanged. The event goes to the NEW audience:
+    people who just lost the task get none and see it gone on their next load."""
+    flag = get_visible_flag(db, user, flag_id)
+    in_flag_group = (flag.visibility == "group"
+                     and flag.group_id in seams.resolve_membership(db, user)[0])
+    if not permissions.can_change_visibility(user, flag, in_flag_group=in_flag_group):
+        raise PermissionDeniedError("not allowed to change who can see this task")
+    if (flag.visibility, flag.group_id) == (visibility, group_id):
+        return flag
+    _check_level(db, user, visibility, group_id, flag.entity_type,
+                 link_types={link.entity_type for link in list_entity_links(db, flag.id)})
+    old = _level_value(flag)
+    flag.visibility = visibility
+    flag.group_id = group_id  # None unless the new level is group: _check_level saw to it
+    flag.updated_at = datetime.utcnow()
+    _audit(db, flag, getattr(user, "id", None), "visibility_changed",
+           from_value=old, to_value=_level_value(flag))
+    _commit_and_emit(db)
+    db.refresh(flag)
+    return flag
+
+
+def _level_value(flag: FlagFlag) -> str:
+    return f"group:{flag.group_id}" if flag.visibility == "group" else flag.visibility

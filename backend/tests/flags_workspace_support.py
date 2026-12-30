@@ -81,7 +81,7 @@ def _raise_general(db, actor, title, assignee=None):
 
 
 def _with_visibility(db, flag, visibility, group_id=None):
-    # Writes the row directly: no service call changes visibility yet.
+    # Writes the row directly, so a test can set up a level its actor could not choose.
     flag.visibility = visibility
     flag.group_id = group_id
     db.commit()
