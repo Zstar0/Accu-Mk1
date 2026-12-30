@@ -317,8 +317,8 @@ def get_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
 
 
 def _lock_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
-    """For a level change, a new entity link or a new assignee: two at once could leave a
-    private task with a lab link, or with an assignee nobody entitled chose. Gates before
+    """For a level change, a new entity link or a new person on the task: two at once could
+    leave a private task with a lab link, or with someone nobody entitled chose. Gates before
     the lock, so a hidden task answers not found without waiting, and again after it,
     because the task may have been narrowed during the wait. Check permissions and
     levels on the returned flag."""
@@ -333,8 +333,9 @@ def _in_flag_group(db: Session, user, flag: FlagFlag) -> bool:
 
 
 def _require_target_can_view(db: Session, entity_type, entity_id, target_user_id, what: str) -> None:
-    """Target guard (spec §6.3): never pull a user into a flag they cannot see. Unanchored
-    flags and legacy anchors have no visibility scope, so they take any user."""
+    """Target guard (spec §6.3): never pull a user into a flag whose anchor they cannot see.
+    Checks the anchor only: no anchor, or a legacy one, takes any user. The task's own
+    level is checked by the callers through permissions.can_share."""
     if entity_type is None or target_user_id is None:
         return
     if not seams.is_view_scoped(entity_type):
@@ -342,6 +343,14 @@ def _require_target_can_view(db: Session, entity_type, entity_id, target_user_id
     target = seams.load_user(db, target_user_id)
     if target is None or not seams.can_view_entity(db, target, entity_type, str(entity_id)):
         raise BadRequestError(f"user {target_user_id} cannot see this flag; {what} refused")
+
+
+def _can_already_see(db: Session, user_id: int, flag: FlagFlag) -> bool:
+    """get_visible_flag's rule for another user: the task's level and its anchor."""
+    target = seams.load_user(db, user_id)
+    return (target is not None and visibility.can_see(db, target, flag)
+            and (flag.entity_type is None
+                 or seams.can_view_entity(db, target, flag.entity_type, flag.entity_id)))
 
 
 def _valid_user_ids(db: Session, ids) -> list[int]:
@@ -628,13 +637,21 @@ def summary(db: Session, *, user_id: int, user=None) -> dict:
 
 def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
                 event_details=None) -> FlagComment:
-    flag = get_visible_flag(db, user, flag_id)
+    """A mention adds the user as a watcher, except on a private or group task: there it
+    never shares, so whoever cannot already see the task is left out and listed on the
+    returned comment as `dropped_mentions` (not stored)."""
+    # Only a mention can bring someone in, so only a mention needs the lock.
+    flag = (_lock_visible_flag if mention_ids else get_visible_flag)(db, user, flag_id)
     if not permissions.can(user, "comment", flag):
         raise PermissionDeniedError("not allowed to comment")
     if not body or not body.strip():
         raise BadRequestError("comment body required")
     actor_id = getattr(user, "id", None)
     valid = _valid_user_ids(db, mention_ids or [])
+    dropped: list[int] = []
+    if flag.visibility in visibility.RESTRICTED:
+        dropped = [uid for uid in valid if not _can_already_see(db, uid, flag)]
+        valid = [uid for uid in valid if uid not in dropped]
     for uid in valid:
         _require_target_can_view(db, flag.entity_type, flag.entity_id, uid, "mention")
     c = FlagComment(flag_id=flag.id, author_id=actor_id, body=body.strip(),
@@ -662,6 +679,7 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
     _audit(db, flag, actor_id, "commented", details=details)
     _commit_and_emit(db)
     db.refresh(c)
+    c.dropped_mentions = dropped
     return c
 
 
@@ -690,12 +708,10 @@ def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
 
 
 def add_watcher(db: Session, *, user, flag_id, user_id) -> FlagParticipant:
-    flag = get_visible_flag(db, user, flag_id)
-    if not permissions.can(user, "watch", flag):
-        raise PermissionDeniedError("not allowed to watch")
-    # Adding a watcher shares a private or group task, which is a person's act.
-    if flag.visibility in visibility.RESTRICTED and getattr(user, "role", None) == "agent":
-        raise PermissionDeniedError("agents cannot add watchers to a private or group task")
+    flag = _lock_visible_flag(db, user, flag_id)
+    if not (permissions.can(user, "watch", flag) and permissions.can_share(
+            user, flag, in_flag_group=_in_flag_group(db, user, flag))):
+        raise PermissionDeniedError("not allowed to add a watcher")
     _require_target_can_view(db, flag.entity_type, flag.entity_id, user_id, "watching")
     existing = db.execute(
         select(FlagParticipant).where(FlagParticipant.flag_id == flag.id,
@@ -1035,7 +1051,7 @@ def set_visibility(db: Session, *, user, flag_id: int, visibility: str,
     people who just lost the task get none and see it gone on their next load."""
     flag = _lock_visible_flag(db, user, flag_id)
     if not permissions.can_change_visibility(
-            user, flag, in_flag_group=_in_flag_group(db, user, flag)):
+            user, flag, in_flag_group=_in_flag_group(db, user, flag), to_level=visibility):
         raise PermissionDeniedError("not allowed to change who can see this task")
     if (flag.visibility, flag.group_id) == (visibility, group_id):
         return flag

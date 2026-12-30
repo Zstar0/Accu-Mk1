@@ -11,7 +11,7 @@ from flags.bus import FlagEventBus, Subscription
 from flags.models import FlagFlag
 from slack_notify import planner
 from tests.flags_workspace_support import (
-    GLOBAL_TYPE, GROUPS, make_db, _agent, _group, _private, _raise_general, _user,
+    GLOBAL_TYPE, GROUPS, make_db, _agent, _group, _private, _raise_general, _seed_users, _user,
     _with_visibility,
 )
 
@@ -156,10 +156,25 @@ def test_a_staged_event_on_a_private_task_keeps_its_event_id(db):
 # --- Slack ----------------------------------------------------------------
 def test_slack_plans_only_people_on_a_private_task(db, monkeypatch):
     monkeypatch.setattr(planner, "_wants", lambda db, uid, category: True)
+    _seed_users(db, 1, 2)
     f = _private(db, actor=1, title="t", assignee=2)
     service.add_comment(db, user=_user(2), flag_id=f.id, body="x")
     planned = {p.user_id for p in planner.plan_dms(db, _last())}
     assert planned and planned <= {1, 2}
+
+
+def test_slack_rechecks_the_level_of_a_private_or_group_task(db, monkeypatch):
+    """A second lock: the event names an outsider, as if the mention filter had failed."""
+    monkeypatch.setattr(planner, "_wants", lambda db, uid, category: True)
+    _seed_users(db, 1, 2, 4, 9)
+    GROUPS[4] = {7}
+    private = _private(db, actor=1, title="p", assignee=2)
+    group = _group(db, actor=1, title="g", group_id=7, assignee=2)
+    team = _raise_general(db, actor=1, title="t", assignee=2)
+    for f, expected in ((private, {2}), (group, {2, 4}), (team, {2, 4, 9})):
+        event = {"event_type": "commented", "flag_id": f.id, "actor_id": 1,
+                 "details": {"mentions": [4, 9]}, "flag": service._flag_summary(f)}
+        assert {p.user_id for p in planner.plan_dms(db, event)} == expected
 
 
 def test_a_slack_button_pressed_by_an_outsider_does_nothing(db):

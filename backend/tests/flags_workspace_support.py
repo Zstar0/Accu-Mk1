@@ -66,6 +66,14 @@ def _agent(id):
     return _person(id, "agent")
 
 
+def _seed_users(db, *ids):
+    """User rows, for code that loads a target by id (mentions, Slack planning)."""
+    from models import User
+    for id in ids:
+        db.add(User(id=id, email=f"u{id}@x.t", hashed_password="x", is_active=True))
+    db.commit()
+
+
 def _raise(db, actor, title, assignee=None):
     from flags import service
     return service.create_flag(db, user=_user(actor), entity_type="sub_sample",

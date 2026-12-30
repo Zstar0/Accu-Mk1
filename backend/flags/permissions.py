@@ -4,8 +4,7 @@ v1 rules:
   - create / comment / watch / assign  -> any active user
   - change_type / change_status / resolve / close / reopen
         -> the flag's assignee, its raiser (created_by), or an admin
-  - assign on a private or group task -> narrower, see can_assign
-  - watch on a private or group task -> not for agents, see service.add_watcher
+  - assign, or add a watcher, on a private or group task -> narrower, see can_share
   - change visibility -> people only, see can_change_visibility
 Internal-only is enforced by the host's auth (all users are staff). User-group
 permissions are a future swap of THIS function only (see spec §8).
@@ -30,13 +29,16 @@ def can(user, action: str, flag=None) -> bool:
     return False
 
 
-def can_assign(user, flag, *, in_flag_group: bool) -> bool:
-    """Open on team and everyone tasks. On a private or group task the assignee may widen
-    it, so naming one is a person's act: the current assignee, plus the creator of a
-    private task or any member of a group task's group (its creator may have left).
-    Being added as a watcher is not enough, for an admin either."""
-    if flag.visibility in ("team", "everyone"):
-        return can(user, "assign", flag)
+_OPEN_LEVELS = ("team", "everyone")
+
+
+def can_share(user, flag, *, in_flag_group: bool) -> bool:
+    """Who may bring someone into this task, as assignee or watcher. Open on team and
+    everyone tasks. On a private or group task it is a person's act: the current assignee,
+    plus the creator of a private task or any member of a group task's group (its creator
+    may have left). Being added as a watcher is not enough, for an admin either."""
+    if flag.visibility in _OPEN_LEVELS:
+        return user is not None
     uid = getattr(user, "id", None)
     if uid is None or getattr(user, "role", None) == "agent":
         return False
@@ -45,16 +47,22 @@ def can_assign(user, flag, *, in_flag_group: bool) -> bool:
     return uid in (flag.created_by, flag.assignee_id)
 
 
-def can_change_visibility(user, flag, *, in_flag_group: bool) -> bool:
+def can_assign(user, flag, *, in_flag_group: bool) -> bool:
+    return can(user, "assign", flag) and can_share(user, flag, in_flag_group=in_flag_group)
+
+
+def can_change_visibility(user, flag, *, in_flag_group: bool, to_level: str) -> bool:
     """A person's act, never an agent's. A group task belongs to its group: the assignee
-    or any member. Any other task: the raiser or the assignee, plus an admin when the
-    task is open to the whole team anyway."""
+    or any member. A private task: the raiser or the assignee. A team or everyone task:
+    the raiser or an admin, plus the assignee between those two levels only. Anyone can
+    assign such a task to themselves, so its assignee may not take it private."""
     uid = getattr(user, "id", None)
     role = getattr(user, "role", None)
     if uid is None or role == "agent":
         return False
     if flag.visibility == "group":
         return in_flag_group or uid == flag.assignee_id
-    if uid in (flag.created_by, flag.assignee_id):
-        return True
-    return role == "admin" and flag.visibility in ("team", "everyone")
+    if flag.visibility in _OPEN_LEVELS:
+        return (uid == flag.created_by or role == "admin"
+                or (uid == flag.assignee_id and to_level in _OPEN_LEVELS))
+    return uid in (flag.created_by, flag.assignee_id)

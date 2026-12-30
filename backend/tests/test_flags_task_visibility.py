@@ -100,7 +100,7 @@ def test_list_gate_and_point_gate_agree_for_every_level_and_viewer(db):
     private = _private(db, actor=1, title="private", assignee=2)
     group = _group(db, actor=1, title="group", group_id=7, assignee=2)
     for f in (private, group):
-        service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=3)
+        service.add_watcher(db, user=_user(2), flag_id=f.id, user_id=3)
     _private(db, actor=1, title="private unassigned")
     _group(db, actor=1, title="group unassigned", group_id=7)
     _group(db, actor=1, title="group without id", group_id=None)

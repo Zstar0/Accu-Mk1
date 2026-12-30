@@ -75,6 +75,8 @@ class CommentResponse(BaseModel):
     body: str
     audience: str
     mentions: List[int] = Field(default_factory=list)
+    # Set only on the reply to a new comment: mentioned, but cannot see the task.
+    dropped_mentions: List[int] = Field(default_factory=list)
     created_at: datetime
     edited_at: Optional[datetime]
     via: Optional[str] = None

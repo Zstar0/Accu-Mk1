@@ -11,8 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from models import SlackDmPrefs
-from flags import seams
-from flags.models import FlagParticipant
+from flags import seams, visibility
+from flags.models import FlagFlag, FlagParticipant
 
 CATEGORIES = ("assigned", "mentioned", "raised_activity",
               "watching_activity", "status_changes")
@@ -81,6 +81,14 @@ def plan_dms(db, event: dict) -> list[PlannedDM]:
         for uid in list(planned):
             u = seams.load_user(db, uid)
             if u is None or not seams.can_view_entity(db, u, entity_type, entity_id):
+                del planned[uid]
+
+    # The same re-check for the task's own level, as it is now.
+    row = db.get(FlagFlag, event.get("flag_id")) if planned else None
+    if row is not None and row.visibility in visibility.RESTRICTED:
+        for uid in list(planned):
+            u = seams.load_user(db, uid)
+            if u is None or not visibility.can_see(db, u, row):
                 del planned[uid]
 
     return [PlannedDM(user_id=u, category=c) for u, c in planned.items()

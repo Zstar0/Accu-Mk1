@@ -10,9 +10,10 @@ from sqlalchemy.pool import StaticPool
 
 from flags import kinds_service, seams, service, visibility
 from flags.errors import BadRequestError, NotFoundError, PermissionDeniedError
-from flags.models import FlagEvent, FlagFlag
+from flags.models import FlagEvent, FlagFlag, FlagParticipant
 from tests.flags_workspace_support import (
-    GLOBAL_TYPE, GROUPS, _admin, _agent, _group, _private, _raise, _raise_general, _user, make_db,
+    GLOBAL_TYPE, GROUPS, _admin, _agent, _group, _private, _raise, _raise_general,
+    _seed_users, _user, make_db,
 )
 
 
@@ -225,6 +226,52 @@ def test_agent_on_a_private_or_group_task_cannot_add_a_watcher(db):
     assert service.add_watcher(db, user=_agent(30), flag_id=team.id, user_id=9).user_id == 9
 
 
+def _refused_to_add_a_watcher(db, flag, user):
+    with pytest.raises(PermissionDeniedError, match="not allowed to add a watcher"):
+        service.add_watcher(db, user=user, flag_id=flag.id, user_id=11)
+    assert 11 not in visibility.on_task_user_ids(db, flag)
+
+
+def test_creator_of_a_private_task_can_add_a_watcher_who_cannot_add_another(db):
+    f = _private(db, actor=1, title="t")
+    for watcher in (_user(9), _admin(8)):
+        assert service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=watcher.id).user_id == watcher.id
+        _refused_to_add_a_watcher(db, f, watcher)
+
+
+def test_group_member_can_add_an_outside_watcher_who_cannot_add_another(db):
+    GROUPS[4] = {7}
+    f = _group(db, actor=1, title="t", group_id=7)
+    assert service.add_watcher(db, user=_user(4), flag_id=f.id, user_id=9).user_id == 9
+    _refused_to_add_a_watcher(db, f, _user(9))
+
+
+def test_anyone_can_still_add_a_watcher_to_a_team_task(db):
+    f = _raise_general(db, actor=1, title="t")
+    assert service.add_watcher(db, user=_user(9), flag_id=f.id, user_id=11).user_id == 11
+
+
+def test_assignee_cannot_narrow_a_team_task_but_the_creator_and_an_admin_can(db):
+    GROUPS.update({2: {7}, 1: {7}, 8: {7}})
+    for kw in ({"visibility": "private"}, {"visibility": "group", "group_id": 7}):
+        for start in ("team", "everyone"):
+            f = service.create_flag(db, user=_user(1), entity_type=None, entity_id=None,
+                                    type=GLOBAL_TYPE, title="t", visibility=start)
+            service.assign(db, user=_user(2), flag_id=f.id, assignee_id=2)      # self-granted
+            with pytest.raises(PermissionDeniedError, match="not allowed to change who can see"):
+                service.set_visibility(db, user=_user(2), flag_id=f.id, **kw)
+            assert db.get(FlagFlag, f.id).visibility == start and _changes(db, f) == []
+            service.set_visibility(db, user=_user(1), flag_id=f.id, **kw)
+            assert f.visibility == kw["visibility"]
+        a = _raise_general(db, actor=1, title="t")
+        assert service.set_visibility(db, user=_admin(8), flag_id=a.id, **kw).visibility == kw["visibility"]
+
+
+def test_assignee_of_a_private_task_can_still_widen_it(db):
+    f = _private(db, actor=1, title="t", assignee=2)
+    assert service.set_visibility(db, user=_user(2), flag_id=f.id, visibility="team").visibility == "team"
+
+
 def test_any_user_can_still_assign_a_team_or_everyone_task(db):
     f = _raise_general(db, actor=1, title="t")
     assert service.assign(db, user=_user(9), flag_id=f.id, assignee_id=9).assignee_id == 9
@@ -263,7 +310,9 @@ def test_asking_for_the_level_it_now_has_returns_no_row_to_someone_who_lost_it(d
 
 def test_admin_watcher_widening_that_waited_is_refused_by_permission(db, made_private_during_the_wait):
     f = _raise_general(db, actor=1, title="t")
-    service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=8)   # still sees the task
+    # Straight to the table: add_watcher takes the lock too, which would narrow it early.
+    db.add(FlagParticipant(flag_id=f.id, user_id=8, role="watcher"))   # still sees the task
+    db.commit()
     with pytest.raises(PermissionDeniedError):
         service.set_visibility(db, user=_admin(8), flag_id=f.id, visibility="everyone")
 
@@ -274,6 +323,22 @@ def test_outsider_self_assign_that_waited_is_refused_once_the_task_is_private(db
         service.assign(db, user=_user(9), flag_id=f.id, assignee_id=9)
     db.refresh(f)
     assert f.assignee_id is None and 9 not in visibility.on_task_user_ids(db, f)
+
+
+def test_outsider_adding_a_watcher_that_waited_is_refused_once_the_task_is_private(
+        db, made_private_during_the_wait):
+    f = _raise_general(db, actor=1, title="t")
+    with pytest.raises(NotFoundError, match=f"flag {f.id} not found"):
+        service.add_watcher(db, user=_user(9), flag_id=f.id, user_id=9)
+    assert 9 not in visibility.on_task_user_ids(db, f)
+
+
+def test_mention_that_waited_is_dropped_once_the_task_is_private(db, made_private_during_the_wait):
+    _seed_users(db, 9)
+    f = _raise_general(db, actor=1, title="t")
+    c = service.add_comment(db, user=_user(1), flag_id=f.id, body="hey", mention_ids=[9])
+    assert c.mentions is None and c.dropped_mentions == [9]
+    assert 9 not in visibility.on_task_user_ids(db, f)
 
 
 def test_outsider_link_that_waited_is_refused_once_the_task_is_private(db, made_private_during_the_wait):
@@ -367,3 +432,11 @@ def test_route_returns_the_new_level(client):
     assert r.status_code == 403
     last = client.get(f"/api/flags/{fid}").json()["events"][-1]
     assert (last["event_type"], last["from_value"], last["to_value"]) == ("visibility_changed", "team", "private")
+
+
+def test_comment_route_reports_dropped_mentions(client):
+    _seed_users(client.db, 9)
+    fid = client.post("/api/flags", json={"entity_type": None, "entity_id": None, "type": GLOBAL_TYPE,
+                                          "title": "t", "visibility": "private"}).json()["id"]
+    r = client.post(f"/api/flags/{fid}/comments", json={"body": "hey", "mention_ids": [9]})
+    assert r.status_code == 201 and r.json()["mentions"] == [] and r.json()["dropped_mentions"] == [9]
