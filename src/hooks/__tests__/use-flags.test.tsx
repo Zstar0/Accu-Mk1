@@ -12,6 +12,9 @@ import {
   useCreateFlag,
   useAddComment,
   useChangeStatus,
+  useSetVisibility,
+  useSetAiRequest,
+  useRetitleFlag,
   useFlagSearch,
 } from '@/hooks/use-flags'
 
@@ -31,9 +34,15 @@ vi.mock('@/lib/flags-api', async () => {
     createFlag: vi.fn(async () => ({ id: 1 })),
     addComment: vi.fn(async () => ({ id: 1 })),
     changeStatus: vi.fn(async () => ({ id: 1 })),
+    setVisibility: vi.fn(async () => ({ id: 1 })),
+    setAiRequest: vi.fn(async () => ({ id: 1 })),
+    retitleFlag: vi.fn(async () => ({ id: 1 })),
     searchFlags: vi.fn(async () => []),
   }
 })
+
+const toastWarning = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { warning: toastWarning } }))
 
 function makeWrapper(qc: QueryClient) {
   const Wrapper = ({ children }: { children: ReactNode }) =>
@@ -242,6 +251,73 @@ describe('flag mutations invalidate the right keys', () => {
     })
     expect(api.changeStatus).toHaveBeenCalledWith(7, 'in_progress')
     qc.clear()
+  })
+})
+
+describe('task setting mutations refresh what a status change does', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  /** The query keys one mutation invalidates. */
+  async function invalidated(
+    useHook: () => { mutateAsync: (vars: never) => Promise<unknown> },
+    vars: unknown
+  ) {
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries')
+    const { result } = renderHook(useHook, { wrapper: makeWrapper(qc) })
+    await act(async () => {
+      await result.current.mutateAsync(vars as never)
+    })
+    return spy.mock.calls.map(([filters]) => filters?.queryKey)
+  }
+
+  it('visibility, AI request and title', async () => {
+    const expected = await invalidated(() => useChangeStatus(7), 'review')
+    expect(expected).toEqual([
+      flagKeys.detail(7),
+      flagKeys.lists(),
+      flagKeys.summary(),
+    ])
+    expect(
+      await invalidated(() => useSetVisibility(7), {
+        visibility: 'group',
+        group_id: 3,
+      })
+    ).toEqual(expected)
+    expect(api.setVisibility).toHaveBeenCalledWith(7, 'group', 3)
+    expect(await invalidated(() => useSetAiRequest(7), true)).toEqual(expected)
+    expect(api.setAiRequest).toHaveBeenCalledWith(7, true)
+    expect(await invalidated(() => useRetitleFlag(7), 'New')).toEqual(expected)
+    expect(api.retitleFlag).toHaveBeenCalledWith(7, 'New')
+  })
+})
+
+describe('useAddComment reports dropped mentions', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it.each([
+    [
+      [4],
+      ['1 person you mentioned cannot see this task and was not notified.'],
+    ],
+    [
+      [4, 5],
+      ['2 people you mentioned cannot see this task and were not notified.'],
+    ],
+    [[], []],
+    [undefined, []],
+  ])('%j', async (dropped, notices) => {
+    vi.mocked(api.addComment).mockResolvedValueOnce({
+      id: 1,
+      dropped_mentions: dropped,
+    } as api.CommentResponse)
+    const { result } = renderHook(() => useAddComment(7), {
+      wrapper: makeWrapper(new QueryClient()),
+    })
+    await act(async () => {
+      await result.current.mutateAsync({ body: 'hello', mentionIds: [4, 5] })
+    })
+    expect(toastWarning.mock.calls.map(c => c[0])).toEqual(notices)
   })
 })
 

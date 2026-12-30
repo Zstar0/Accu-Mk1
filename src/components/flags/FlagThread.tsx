@@ -14,6 +14,7 @@ import {
   Link as LinkIcon,
   MessageSquare,
   AlignLeft,
+  Pencil,
 } from 'lucide-react'
 import {
   Select,
@@ -24,6 +25,8 @@ import {
 } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -33,6 +36,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { apiErrorMessage } from '@/lib/api'
 import { getServerUrl } from '@/lib/api-profiles'
 import { useAuthStore } from '@/store/auth-store'
 import { useUIStore } from '@/store/ui-store'
@@ -42,6 +46,9 @@ import {
   useAssignFlag,
   useAddComment,
   useSetDue,
+  useSetVisibility,
+  useSetAiRequest,
+  useRetitleFlag,
   flagKeys,
 } from '@/hooks/use-flags'
 import { markRead, addFlagAttachment } from '@/lib/flags-api'
@@ -73,10 +80,14 @@ import {
 } from '@/components/flags/mention-parse'
 import { formatDateTime, dueLabel } from '@/components/flags/flag-format'
 import {
+  OPEN_STATUS_SET,
   STATUS_LABELS,
   STATUS_DOT,
   statusLabel,
 } from '@/components/flags/flag-status'
+import { levelLabel } from '@/components/flags/flag-visibility'
+import { useLabAnchored } from '@/components/flags/use-lab-anchored'
+import { VisibilitySelect } from '@/components/flags/VisibilitySelect'
 import { FlagAvatar } from '@/components/flags/FlagAvatar'
 import { FlagWatchers } from '@/components/flags/FlagWatchers'
 import { FlagLinkChips } from '@/components/flags/FlagLinkChips'
@@ -91,6 +102,12 @@ import {
 type TimelineEntry =
   | { kind: 'comment'; at: string; comment: CommentResponse }
   | { kind: 'event'; at: string; event: EventResponse }
+
+/** Show why the server refused a change. The controls read the task itself, so
+ *  they fall back to its real value on their own. */
+const showRefusal = (e: Error) => {
+  toast.error(apiErrorMessage(e))
+}
 
 /**
  * One flag's thread: breadcrumb + entity/resolve header, status/assignee
@@ -110,12 +127,16 @@ export function FlagThread({
   const typesMap = useFlagTypesMap()
   const kindLabels = useItemKindLabels()
   const currentUserId = useAuthStore(state => state.user?.id ?? null)
+  const isAdmin = useAuthStore(state => state.user?.role === 'admin')
   const [threadView, setThreadView] = useThreadViewMode()
 
   const changeStatus = useChangeStatus(flagId)
   const assign = useAssignFlag(flagId)
   const addComment = useAddComment(flagId)
   const setDueM = useSetDue(flagId)
+  const setLevel = useSetVisibility(flagId)
+  const setAi = useSetAiRequest(flagId)
+  const labAnchored = useLabAnchored(flag?.entity_type ?? null)
 
   const [draft, setDraft] = useState('')
   // @mention picker state: the users chosen (id → display name), the open
@@ -235,6 +256,11 @@ export function FlagThread({
   const def = typesMap[flag.type] ?? flagTypeDef(flag.type)
   const { Icon, canDeepLink } = entityMeta(flag.entity_type)
   const status = (flag.status as FlagStatus) ?? 'open'
+  const isOpen = OPEN_STATUS_SET.has(status)
+  const canRename =
+    isAdmin ||
+    (currentUserId != null &&
+      (currentUserId === flag.created_by || currentUserId === flag.assignee_id))
 
   // Merge comments + non-comment events into one time-ordered timeline.
   const timeline: TimelineEntry[] = [
@@ -296,8 +322,22 @@ export function FlagThread({
         return `${actor} changed the due date to ${e.to_value ? formatDateTime(e.to_value) : ''}`
       case 'due_cleared':
         return `${actor} cleared the due date`
+      case 'visibility_changed': {
+        const from = levelLabel(e.from_value)
+        const to = levelLabel(e.to_value)
+        return from === to
+          ? `${actor} moved this to another group`
+          : `${actor} changed who can see this from ${from} to ${to}`
+      }
+      case 'ai_requested':
+        return `${actor} turned on AI do it`
+      case 'ai_request_cleared':
+        // Also written when the task is unassigned, resolved or handed back.
+        return `AI do it turned off · ${actor}`
+      case 'retitled':
+        return `${actor} renamed this from “${e.from_value ?? ''}” to “${e.to_value ?? ''}”`
       default:
-        return `${actor} · ${e.event_type}`
+        return `${actor} · ${e.event_type.replaceAll('_', ' ')}`
     }
   }
 
@@ -318,6 +358,14 @@ export function FlagThread({
           starve the timeline on short screens (the squeezed timeline read as
           "can't scroll down" in the field); overflows internally instead. */}
       <div className="max-h-[45%] shrink-0 overflow-y-auto border-b px-4 py-3">
+        {status === 'review' && flag.needs_from_you && (
+          <p
+            className="mb-3 whitespace-pre-wrap break-words rounded-md border-l-4 bg-muted px-3 py-2 text-sm font-medium"
+            style={{ borderColor: STATUS_DOT.review }}
+          >
+            Needs from you: {flag.needs_from_you}
+          </p>
+        )}
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-[11px] font-bold text-foreground/80">
             <Icon className="h-3.5 w-3.5" />
@@ -366,7 +414,12 @@ export function FlagThread({
         </div>
 
         <div className="mt-2.5 flex items-center gap-2">
-          <h2 className="text-base font-bold text-foreground">{flag.title}</h2>
+          <ThreadTitle
+            key={flag.id}
+            flagId={flag.id}
+            title={flag.title}
+            canRename={canRename}
+          />
           <span
             className="rounded-full px-2 py-0.5 text-[10px] font-bold text-white"
             style={{ backgroundColor: def.color }}
@@ -389,11 +442,14 @@ export function FlagThread({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {(Object.keys(STATUS_LABELS) as FlagStatus[]).map(s => (
-                <SelectItem key={s} value={s}>
-                  {STATUS_LABELS[s]}
-                </SelectItem>
-              ))}
+              {(Object.keys(STATUS_LABELS) as FlagStatus[])
+                // The server refuses resolved or closed straight to review.
+                .filter(s => s !== 'review' || isOpen)
+                .map(s => (
+                  <SelectItem key={s} value={s}>
+                    {STATUS_LABELS[s]}
+                  </SelectItem>
+                ))}
             </SelectContent>
           </Select>
 
@@ -402,7 +458,9 @@ export function FlagThread({
               flag.assignee_id == null ? 'unassigned' : String(flag.assignee_id)
             }
             onValueChange={v =>
-              assign.mutate(v === 'unassigned' ? null : Number(v))
+              assign.mutate(v === 'unassigned' ? null : Number(v), {
+                onError: showRefusal,
+              })
             }
           >
             <SelectTrigger className="h-8 w-auto gap-1.5 text-xs">
@@ -455,6 +513,33 @@ export function FlagThread({
                 </Button>
               </>
             )}
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-start gap-x-4 gap-y-2">
+          <VisibilitySelect
+            key={flag.id}
+            value={flag.visibility}
+            groupId={flag.group_id}
+            onChange={(visibility, group_id) =>
+              setLevel.mutate(
+                { visibility, group_id },
+                { onError: showRefusal }
+              )
+            }
+            labAnchored={labAnchored}
+            disabled={setLevel.isPending}
+          />
+          <div className="flex h-8 items-center gap-2">
+            <Switch
+              id={`flag-ai-${flag.id}`}
+              checked={flag.ai_requested_at != null}
+              disabled={!isOpen || setAi.isPending}
+              onCheckedChange={on => setAi.mutate(on, { onError: showRefusal })}
+            />
+            <Label htmlFor={`flag-ai-${flag.id}`} className="text-xs">
+              AI do it
+            </Label>
           </div>
         </div>
 
@@ -696,6 +781,64 @@ export function FlagThread({
         </Button>
       </div>
     </div>
+  )
+}
+
+/** The heading, renamed in place: Enter saves, Escape cancels. Keyed by flag id,
+ *  so a half-typed title never follows the thread to another task. */
+function ThreadTitle({
+  flagId,
+  title,
+  canRename,
+}: {
+  flagId: number
+  title: string
+  canRename: boolean
+}) {
+  const retitle = useRetitleFlag(flagId)
+  const [draft, setDraft] = useState<string | null>(null)
+
+  if (draft != null) {
+    return (
+      <Input
+        aria-label="Title"
+        autoFocus
+        maxLength={300}
+        className="h-8 flex-1 text-base font-bold"
+        data-escape-cancels
+        value={draft}
+        onChange={e => setDraft(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Escape') setDraft(null)
+          if (e.key !== 'Enter') return
+          e.preventDefault()
+          const next = draft.trim()
+          setDraft(null)
+          if (next && next !== title)
+            retitle.mutate(next, { onError: showRefusal })
+        }}
+      />
+    )
+  }
+  return (
+    <>
+      <h2 className="text-base font-bold text-foreground">
+        {retitle.isPending ? retitle.variables : title}
+      </h2>
+      {canRename && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 shrink-0"
+          aria-label="Rename"
+          disabled={retitle.isPending}
+          onClick={() => setDraft(title)}
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </Button>
+      )}
+    </>
   )
 }
 

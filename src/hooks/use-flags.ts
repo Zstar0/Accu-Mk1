@@ -13,6 +13,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import {
   listFlags,
   listEntityFlags,
@@ -217,7 +218,9 @@ export function useCreateFlag() {
   })
 }
 
-/** Append a comment (with optional @mentions) → only the open thread changes. */
+/** Append a comment (with optional @mentions) → only the open thread changes.
+ *  On a private or group task the server drops a mention of someone who cannot
+ *  see it; the author is told, since that person got nothing. */
 export function useAddComment(flagId: number) {
   const qc = useQueryClient()
   return useMutation({
@@ -228,8 +231,16 @@ export function useAddComment(flagId: number) {
       body: string
       mentionIds?: number[]
     }) => addComment(flagId, body, mentionIds),
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) }),
+    onSuccess: comment => {
+      const dropped = comment.dropped_mentions?.length ?? 0
+      if (dropped > 0)
+        toast.warning(
+          dropped === 1
+            ? '1 person you mentioned cannot see this task and was not notified.'
+            : `${dropped} people you mentioned cannot see this task and were not notified.`
+        )
+      return qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
+    },
   })
 }
 

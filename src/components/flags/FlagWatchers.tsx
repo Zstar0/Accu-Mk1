@@ -8,6 +8,7 @@
  * invalidate the flag-detail + Watching-list query keys.
  */
 import { useState } from 'react'
+import { toast } from 'sonner'
 import { Eye, EyeOff, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -26,6 +27,7 @@ import {
   avatarColor,
 } from '@/components/flags/flag-users'
 import { displayName } from '@/lib/user-display'
+import { apiErrorMessage } from '@/lib/api'
 
 export function FlagWatchers({
   flagId,
@@ -39,6 +41,9 @@ export function FlagWatchers({
   const users = useFlagUsers()
   const add = useAddWatcher(flagId)
   const remove = useRemoveWatcher(flagId)
+  // On a private or group task the server narrows who may add someone.
+  const addUser = (userId: number) =>
+    add.mutate(userId, { onError: e => toast.error(apiErrorMessage(e)) })
   const [expanded, setExpanded] = useState(false)
   const [adding, setAdding] = useState(false)
 
@@ -79,9 +84,7 @@ export function FlagWatchers({
         disabled={busy || currentUserId == null}
         onClick={() =>
           currentUserId != null &&
-          (meWatching
-            ? remove.mutate(currentUserId)
-            : add.mutate(currentUserId))
+          (meWatching ? remove.mutate(currentUserId) : addUser(currentUserId))
         }
       >
         {meWatching ? (
@@ -95,7 +98,7 @@ export function FlagWatchers({
       {adding ? (
         <Select
           onValueChange={v => {
-            add.mutate(Number(v))
+            addUser(Number(v))
             setAdding(false)
           }}
           onOpenChange={open => {

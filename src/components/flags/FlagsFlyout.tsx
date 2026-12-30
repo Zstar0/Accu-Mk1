@@ -264,6 +264,15 @@ export function FlagsFlyout() {
       <SheetContent
         side="right"
         className="flex w-[880px] max-w-[92vw] flex-col gap-0 p-0 sm:max-w-[880px]"
+        // The sheet hears Escape before the field does, so a field that uses it
+        // to cancel an edit says so with this attribute.
+        onEscapeKeyDown={e => {
+          if (
+            e.target instanceof HTMLElement &&
+            e.target.hasAttribute('data-escape-cancels')
+          )
+            e.preventDefault()
+        }}
       >
         <SheetTitle className="sr-only">Flags</SheetTitle>
         {threadId != null ? (
