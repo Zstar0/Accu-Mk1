@@ -21,6 +21,22 @@ RESTRICTED = ("private", "group")
 # An allow list: a level this module does not know stays hidden.
 _OPEN = tuple(level for level in LEVELS if level not in RESTRICTED)
 
+# The registered entities a RESTRICTED task may be anchored on or linked to. Lab code
+# (publish gates, customer review) reads flags through a lab anchor or link with no
+# viewer, so anything not listed here is refused, entities registered later included.
+LAB_FREE_ENTITY_TYPES = frozenset({"document"})
+LAB_TIE_REFUSED = ("A private or group task can't be tied to a sample, order or worksheet. "
+                   "Change it to Lab team first.")
+
+
+def is_lab_free(db: Session, entity_type: Optional[str]) -> bool:
+    """May a RESTRICTED task carry this anchor or link? No anchor, a pure item kind
+    (one that is not also a registered entity) or an allow-listed type."""
+    if entity_type is None or entity_type in LAB_FREE_ENTITY_TYPES:
+        return True
+    return (not seams.is_registered(entity_type)
+            and seams.resolve_virtual_kind(db, entity_type) is not None)
+
 
 def member_flag_ids(user_id: int) -> Select:
     """Flags the user is the assignee/creator/participant of (a Select of ids)."""

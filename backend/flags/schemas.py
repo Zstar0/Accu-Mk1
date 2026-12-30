@@ -21,6 +21,8 @@ class CreateFlagRequest(BaseModel):
     assignee_id: Optional[int] = None
     first_comment: Optional[str] = None
     due_at: Optional[datetime] = None
+    visibility: Literal["private", "group", "team", "everyone"] = "team"
+    group_id: Optional[int] = None
 
 
 class DueRequest(BaseModel):

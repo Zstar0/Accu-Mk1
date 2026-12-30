@@ -189,9 +189,27 @@ def _commit_and_emit(db, *, commit: bool = True):
     emit_pending_events(db)
 
 
+def _check_level(db: Session, user, level: str, group_id: Optional[int], entity_type) -> None:
+    """May this user create a task at this level on this anchor? Raises if not."""
+    if level not in visibility.LEVELS:
+        raise BadRequestError(f"unknown visibility {level!r}")
+    if level != "team" and getattr(user, "role", None) == "agent":
+        raise BadRequestError("agents create Lab team tasks only")
+    if level != "group" and group_id is not None:
+        raise BadRequestError("group_id needs visibility 'group'")
+    if level in visibility.RESTRICTED and not visibility.is_lab_free(db, entity_type):
+        raise BadRequestError(visibility.LAB_TIE_REFUSED)
+    if level == "group":
+        if group_id is None:
+            raise BadRequestError("visibility 'group' needs a group_id")
+        if group_id not in seams.resolve_membership(db, user)[0]:
+            raise PermissionDeniedError("not a member of that group")
+
+
 def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
                 assignee_id=None, first_comment=None, due_at=None,
-                event_details=None, commit: bool = True) -> FlagFlag:
+                event_details=None, commit: bool = True,
+                visibility: str = "team", group_id: Optional[int] = None) -> FlagFlag:
     # A NULL anchor = a general task (spec §5). entity_id without an entity_type
     # is malformed. A present entity_type is either a registered code entity
     # (sample/worksheet — carries an entity_id) or a virtual item kind
@@ -210,6 +228,7 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
         raise BadRequestError(f"unknown flag type {type!r}")
     if not permissions.can(user, "create", None):
         raise PermissionDeniedError("not allowed to create flags")
+    _check_level(db, user, visibility, group_id, entity_type)
     # can_flag only applies to registered code entities; a virtual kind has no
     # seam (and no entity_id) to authorize against.
     if entity_type is not None and not is_virtual_kind:
@@ -235,7 +254,7 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
                     entity_id=str(entity_id) if entity_id is not None else None,
                     kind=types_service.kind_for_type(db, type), type=type, status="open",
                     title=title, created_by=actor_id, assignee_id=assignee_id,
-                    due_at=due_at)
+                    due_at=due_at, visibility=visibility, group_id=group_id)
     db.add(flag)
     db.flush()  # populate flag.id
 
@@ -836,6 +855,8 @@ def add_entity_link(db: Session, *, user, flag_id: int, entity_type: str,
     flag = get_visible_flag(db, user, flag_id)
     if not seams.is_registered(entity_type):
         raise BadRequestError(f"unknown entity_type {entity_type!r}")
+    if flag.visibility in visibility.RESTRICTED and not visibility.is_lab_free(db, entity_type):
+        raise BadRequestError(visibility.LAB_TIE_REFUSED)
     if not seams.can_view_entity(db, user, entity_type, str(entity_id)):
         raise NotFoundError(f"{entity_type} {entity_id!r} not found")
     dup = db.execute(select(FlagEntityLink).where(

@@ -125,7 +125,8 @@ def create_flag(req: CreateFlagRequest, db: Session = Depends(get_db), user=Depe
         flag = service.create_flag(
             db, user=user, entity_type=req.entity_type, entity_id=req.entity_id,
             type=req.type, title=req.title, assignee_id=req.assignee_id,
-            first_comment=req.first_comment, due_at=req.due_at)
+            first_comment=req.first_comment, due_at=req.due_at,
+            visibility=req.visibility, group_id=req.group_id)
         return _with_entity(db, flag)
     except Exception as e:
         raise _http(e)
