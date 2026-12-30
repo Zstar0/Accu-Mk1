@@ -72,6 +72,12 @@ def test_a_finished_task_is_a_conflict(db, status):
     f = _raise_general(db, actor=1, title="t")                        # unassigned, so an assign would show
     service.change_status(db, user=_user(1), flag_id=f.id, to_status=status)
     _refused(db, f, _user(1), ConflictError, status)
+    g = _raise_general(db, actor=1, title="on", assignee=2)
+    service.set_ai_request(db, user=_user(1), flag_id=g.id, on=True)
+    service.change_status(db, user=_user(1), flag_id=g.id, to_status=status)
+    with pytest.raises(ConflictError):                                # nor off
+        service.set_ai_request(db, user=_user(1), flag_id=g.id, on=False)
+    assert g.ai_requested_at is not None
 
 
 def test_creator_of_an_unassigned_private_task_becomes_its_assignee(db):
