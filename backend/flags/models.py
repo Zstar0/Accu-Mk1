@@ -38,6 +38,14 @@ class FlagFlag(Base):
     resolved_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     # Optional deadline (Phase 2 slice 2). Overdue is computed, never stored.
     due_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+    # Task visibility. group_id is a host group id: plain INTEGER, no FK.
+    visibility: Mapped[str] = mapped_column(Text, nullable=False, default="team",
+                                            server_default="team", index=True)
+    group_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    ai_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    ai_requested_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    needs_from_you: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    ai_last_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     comments: Mapped[list["FlagComment"]] = relationship(
         "FlagComment", back_populates="flag", cascade="all, delete-orphan",
@@ -66,6 +74,8 @@ class FlagComment(Base):
         JSONB().with_variant(JSON(), "sqlite"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     edited_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    via: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    via_connection_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     flag: Mapped["FlagFlag"] = relationship("FlagFlag", back_populates="comments")
 
@@ -100,6 +110,8 @@ class FlagEvent(Base):
     details: Mapped[Optional[dict]] = mapped_column(
         JSONB().with_variant(JSON(), "sqlite"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    via: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    via_connection_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     flag: Mapped["FlagFlag"] = relationship("FlagFlag", back_populates="events")
 

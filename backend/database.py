@@ -1424,6 +1424,18 @@ def _run_migrations():
         "ALTER TABLE flag_flags ALTER COLUMN entity_id DROP NOT NULL",
         "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS due_at TIMESTAMP",
         "CREATE INDEX IF NOT EXISTS ix_flag_flags_due ON flag_flags (due_at)",
+        # Task visibility, AI request and actor-channel columns.
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'team'",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS group_id INTEGER",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS ai_requested_at TIMESTAMP",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS ai_requested_by INTEGER",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS needs_from_you TEXT",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS ai_last_at TIMESTAMP",
+        "ALTER TABLE flag_events ADD COLUMN IF NOT EXISTS via TEXT",
+        "ALTER TABLE flag_events ADD COLUMN IF NOT EXISTS via_connection_id INTEGER",
+        "ALTER TABLE flag_comments ADD COLUMN IF NOT EXISTS via TEXT",
+        "ALTER TABLE flag_comments ADD COLUMN IF NOT EXISTS via_connection_id INTEGER",
+        "CREATE INDEX IF NOT EXISTS ix_flag_flags_group ON flag_flags (group_id)",
         # Entity reference links: navigational 'related items' (NOT rollup anchors).
         """
         CREATE TABLE IF NOT EXISTS flag_entity_links (

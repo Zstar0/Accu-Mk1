@@ -70,6 +70,7 @@ class CommentResponse(BaseModel):
     mentions: List[int] = Field(default_factory=list)
     created_at: datetime
     edited_at: Optional[datetime]
+    via: Optional[str] = None
     reactions: List[ReactionAggregate] = Field(default_factory=list)
     model_config = ConfigDict(from_attributes=True)
 
@@ -87,6 +88,7 @@ class EventResponse(BaseModel):
     to_value: Optional[str]
     details: Optional[dict]
     created_at: datetime
+    via: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -135,6 +137,12 @@ class FlagResponse(BaseModel):
     resolved_at: Optional[datetime]
     resolved_by: Optional[int]
     due_at: Optional[datetime] = None
+    visibility: str = "team"
+    group_id: Optional[int] = None
+    ai_requested_at: Optional[datetime] = None
+    ai_requested_by: Optional[int] = None
+    needs_from_you: Optional[str] = None
+    ai_last_at: Optional[datetime] = None
     # Optional server-resolved entity context (label/sample_id/analyses/deep_link).
     entity: Optional[EntityContext] = None
     model_config = ConfigDict(from_attributes=True)
