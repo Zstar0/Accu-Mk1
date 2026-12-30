@@ -151,3 +151,15 @@ def test_unauthorized_actor_declined_flag_untouched(client):
     assert r.status_code == 200                       # never a 500 into Slack
     assert client.session.get(FlagFlag, 1).status == "open"
     assert "permission" in str(client.fake.updates[-1][2]).lower()
+
+
+def test_watcher_cannot_take_over_a_private_task_with_assign_me(client):
+    from flags.models import FlagFlag, FlagParticipant
+    client.session.add(FlagFlag(id=3, kind="issue", type="task", status="open", title="private",
+                                created_by=9, visibility="private"))
+    client.session.add(FlagParticipant(flag_id=3, user_id=5, role="watcher", added_by=9))
+    client.session.commit()
+    assert _post(client, _payload("flag_assign_me", flag_id=3)).status_code == 200
+    assert "don't have permission" in str(client.fake.updates[-1][2])
+    client.session.expire_all()
+    assert client.session.get(FlagFlag, 3).assignee_id is None

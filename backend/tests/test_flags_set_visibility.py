@@ -161,7 +161,93 @@ def test_change_is_recorded_once_and_reaches_the_new_audience(db):
     assert (sent[2]["flag"]["visibility"], sent[2]["flag"]["group_id"]) == ("private", None)
 
 
-# SQLite has no row locks, so the race itself is not reproduced: these pin the mechanism.
+def _refused_to_take_over(db, flag, user):
+    with pytest.raises(PermissionDeniedError, match="not allowed to assign"):
+        service.assign(db, user=user, flag_id=flag.id, assignee_id=user.id)
+    with pytest.raises(PermissionDeniedError):
+        service.set_visibility(db, user=user, flag_id=flag.id, visibility="everyone")
+    db.refresh(flag)
+    assert flag.assignee_id is None and flag.visibility in visibility.RESTRICTED
+
+
+def test_watcher_on_a_private_task_cannot_self_assign_to_widen_it(db):
+    f = _private(db, actor=1, title="t")
+    for watcher in (_user(9), _admin(8)):
+        service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=watcher.id)
+        _refused_to_take_over(db, f, watcher)
+
+
+def test_outside_watcher_on_a_group_task_cannot_self_assign_to_widen_it(db):
+    GROUPS[1] = {7}
+    f = _group(db, actor=1, title="t", group_id=7)
+    for watcher in (_user(9), _admin(8)):
+        service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=watcher.id)
+        _refused_to_take_over(db, f, watcher)
+
+
+def test_group_member_can_hand_a_group_task_to_an_outsider_who_may_then_widen_it(db):
+    GROUPS[4] = {7}
+    f = _group(db, actor=1, title="t", group_id=7)
+    service.assign(db, user=_user(4), flag_id=f.id, assignee_id=9)
+    assert service.set_visibility(db, user=_user(9), flag_id=f.id, visibility="team").visibility == "team"
+
+
+def test_creator_then_assignee_can_assign_a_private_task(db):
+    f = _private(db, actor=1, title="t")
+    service.assign(db, user=_user(1), flag_id=f.id, assignee_id=2)
+    assert service.assign(db, user=_user(2), flag_id=f.id, assignee_id=3).assignee_id == 3
+
+
+def test_any_user_can_still_assign_a_team_or_everyone_task(db):
+    f = _raise_general(db, actor=1, title="t")
+    assert service.assign(db, user=_user(9), flag_id=f.id, assignee_id=9).assignee_id == 9
+    e = service.create_flag(db, user=_user(1), entity_type=None, entity_id=None, type=GLOBAL_TYPE,
+                            title="e", visibility="everyone")
+    assert service.assign(db, user=_user(9), flag_id=e.id, assignee_id=9).assignee_id == 9
+
+
+# SQLite has no row locks, so the race itself is not reproduced: these pin the mechanism
+# and simulate the other writer committing while this one waits.
+@pytest.fixture
+def made_private_during_the_wait(db, monkeypatch):
+    real = service._lock_flag
+
+    def lock(session, flag_id):
+        with sessionmaker(bind=db.get_bind())() as other:
+            other.execute(update(FlagFlag).where(FlagFlag.id == flag_id).values(visibility="private"))
+            other.commit()
+        return real(session, flag_id)
+    monkeypatch.setattr(service, "_lock_flag", lock)
+
+
+def test_admin_widening_that_waited_is_refused_once_the_task_is_private(db, made_private_during_the_wait):
+    f = _raise_general(db, actor=1, title="t")
+    with pytest.raises(NotFoundError, match=f"flag {f.id} not found"):
+        service.set_visibility(db, user=_admin(8), flag_id=f.id, visibility="everyone")
+    db.refresh(f)
+    assert f.visibility == "private" and _changes(db, f) == []
+
+
+def test_asking_for_the_level_it_now_has_returns_no_row_to_someone_who_lost_it(db, made_private_during_the_wait):
+    f = _raise_general(db, actor=1, title="t")
+    with pytest.raises(NotFoundError, match=f"flag {f.id} not found"):
+        service.set_visibility(db, user=_admin(8), flag_id=f.id, visibility="private")
+
+
+def test_admin_watcher_widening_that_waited_is_refused_by_permission(db, made_private_during_the_wait):
+    f = _raise_general(db, actor=1, title="t")
+    service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=8)   # still sees the task
+    with pytest.raises(PermissionDeniedError):
+        service.set_visibility(db, user=_admin(8), flag_id=f.id, visibility="everyone")
+
+
+def test_outsider_link_that_waited_is_refused_once_the_task_is_private(db, made_private_during_the_wait):
+    f = _raise_general(db, actor=1, title="t")
+    with pytest.raises(NotFoundError, match=f"flag {f.id} not found"):
+        service.add_entity_link(db, user=_user(9), flag_id=f.id, entity_type="document", entity_id="SOP-0001")
+    assert service.list_entity_links(db, f.id) == []
+
+
 @pytest.fixture
 def calls(monkeypatch):
     seen = []

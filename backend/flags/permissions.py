@@ -4,6 +4,7 @@ v1 rules:
   - create / comment / watch / assign  -> any active user
   - change_type / change_status / resolve / close / reopen
         -> the flag's assignee, its raiser (created_by), or an admin
+  - assign on a private or group task -> narrower, see can_assign
   - change visibility -> people only, see can_change_visibility
 Internal-only is enforced by the host's auth (all users are staff). User-group
 permissions are a future swap of THIS function only (see spec §8).
@@ -26,6 +27,19 @@ def can(user, action: str, flag=None) -> bool:
         return uid is not None and uid in (
             getattr(flag, "created_by", None), getattr(flag, "assignee_id", None))
     return False
+
+
+def can_assign(user, flag, *, in_flag_group: bool) -> bool:
+    """Open on team and everyone tasks. On a private or group task the assignee may widen
+    it, so only its creator, its current assignee or a group member may name one: being
+    added as a watcher is not enough, for an admin either."""
+    if flag.visibility in ("team", "everyone"):
+        return can(user, "assign", flag)
+    uid = getattr(user, "id", None)
+    if uid is None:
+        return False
+    return (uid in (flag.created_by, flag.assignee_id)
+            or (flag.visibility == "group" and in_flag_group))
 
 
 def can_change_visibility(user, flag, *, in_flag_group: bool) -> bool:

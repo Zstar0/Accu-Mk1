@@ -295,10 +295,7 @@ def _lock_flag_stmt(flag_id: int):
 
 
 def _lock_flag(db: Session, flag_id: int) -> FlagFlag:
-    """Row-lock a flag until commit and reload its committed state. A level change and a
-    new entity link both take it before the lab-free check, or two requests at once could
-    leave a private task with a lab link. Gate with get_visible_flag first, so a hidden
-    task answers not found without waiting. SQLite ignores the lock."""
+    """Row-lock a flag until commit and reload its committed state. SQLite ignores the lock."""
     flag = db.execute(_lock_flag_stmt(flag_id).execution_options(populate_existing=True)
                       ).scalar_one_or_none()
     if flag is None:
@@ -317,6 +314,21 @@ def get_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
     if not visibility.can_see(db, user, flag):
         raise NotFoundError(f"flag {flag_id} not found")
     return flag
+
+
+def _lock_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
+    """For a level change or a new entity link: two at once could leave a private task with
+    a lab link. Gates before the lock, so a hidden task answers not found without waiting,
+    and again after it, because the task may have been narrowed during the wait. Check
+    permissions and levels on the returned flag."""
+    get_visible_flag(db, user, flag_id)
+    _lock_flag(db, flag_id)
+    return get_visible_flag(db, user, flag_id)
+
+
+def _in_flag_group(db: Session, user, flag: FlagFlag) -> bool:
+    return (flag.visibility == "group"
+            and flag.group_id in seams.resolve_membership(db, user)[0])
 
 
 def _require_target_can_view(db: Session, entity_type, entity_id, target_user_id, what: str) -> None:
@@ -654,7 +666,7 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
 
 def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
     flag = get_visible_flag(db, user, flag_id)
-    if not permissions.can(user, "assign", flag):
+    if not permissions.can_assign(user, flag, in_flag_group=_in_flag_group(db, user, flag)):
         raise PermissionDeniedError("not allowed to assign")
     _require_target_can_view(db, flag.entity_type, flag.entity_id, assignee_id, "assignment")
     actor_id = getattr(user, "id", None)
@@ -874,10 +886,9 @@ def _link_attachments(db: Session, flag_id: int, comment_id: int, body: str) -> 
 def add_entity_link(db: Session, *, user, flag_id: int, entity_type: str,
                     entity_id: str) -> FlagEntityLink:
     """Attach a navigational 'related item' to a flag. NOT a rollup anchor."""
-    flag = get_visible_flag(db, user, flag_id)
+    flag = _lock_visible_flag(db, user, flag_id)
     if not seams.is_registered(entity_type):
         raise BadRequestError(f"unknown entity_type {entity_type!r}")
-    flag = _lock_flag(db, flag.id)
     if flag.visibility in visibility.RESTRICTED and not visibility.is_lab_free(db, entity_type):
         raise BadRequestError(visibility.LAB_TIE_REFUSED)
     if not seams.can_view_entity(db, user, entity_type, str(entity_id)):
@@ -1018,12 +1029,10 @@ def set_visibility(db: Session, *, user, flag_id: int, visibility: str,
                    group_id: Optional[int] = None) -> FlagFlag:
     """Change who can see a task; no-op if unchanged. The event goes to the NEW audience:
     people who just lost the task get none and see it gone on their next load."""
-    flag = get_visible_flag(db, user, flag_id)
-    in_flag_group = (flag.visibility == "group"
-                     and flag.group_id in seams.resolve_membership(db, user)[0])
-    if not permissions.can_change_visibility(user, flag, in_flag_group=in_flag_group):
+    flag = _lock_visible_flag(db, user, flag_id)
+    if not permissions.can_change_visibility(
+            user, flag, in_flag_group=_in_flag_group(db, user, flag)):
         raise PermissionDeniedError("not allowed to change who can see this task")
-    flag = _lock_flag(db, flag.id)
     if (flag.visibility, flag.group_id) == (visibility, group_id):
         return flag
     _check_level(db, user, visibility, group_id, flag.entity_type,
