@@ -1042,7 +1042,8 @@ def list_flag_links(db: Session, flag_id: int) -> list[FlagLink]:
         .order_by(FlagLink.created_at.asc())).scalars().all())
 
 
-def change_status(db: Session, *, user, flag_id, to_status, commit: bool = True) -> FlagFlag:
+def change_status(db: Session, *, user, flag_id, to_status, commit: bool = True,
+                  event_details=None) -> FlagFlag:
     from flags.errors import ConflictError
     flag = get_visible_flag(db, user, flag_id)
     if not permissions.can(user, "change_status", flag):
@@ -1062,7 +1063,8 @@ def change_status(db: Session, *, user, flag_id, to_status, commit: bool = True)
     # Before _audit: it snapshots the flag into the event.
     if from_status == "review" and to_status != "review":
         flag.needs_from_you = None
-    _audit(db, flag, actor_id, "status_changed", from_value=from_status, to_value=to_status)
+    _audit(db, flag, actor_id, "status_changed", from_value=from_status, to_value=to_status,
+           details=event_details)
     if to_status not in catalog.OPEN_STATES:
         _clear_ai_request(db, flag, actor_id)  # finished: nothing left for an AI to do
     _commit_and_emit(db, commit=commit)
@@ -1092,7 +1094,8 @@ def handback(db: Session, *, user, flag_id: int, comment: str, needs_from_you: s
                 or seams.resolve_context(db, "document", code) is None):
             raise NotFoundError(f"document {code!r} not found")
     try:
-        add_comment(db, user=user, flag_id=flag_id, body=comment, commit=False)
+        add_comment(db, user=user, flag_id=flag_id, body=comment, commit=False,
+                    event_details={"handback": True})  # Slack skips it: the status change notifies
         if code is not None and not any(
                 (link.entity_type, link.entity_id) == ("document", code)
                 for link in list_entity_links(db, flag_id)):
@@ -1101,7 +1104,9 @@ def handback(db: Session, *, user, flag_id: int, comment: str, needs_from_you: s
         # After the link: add_entity_link reloads the row, which drops unflushed changes.
         flag.needs_from_you = needs
         _clear_ai_request(db, flag, getattr(user, "id", None))
-        return change_status(db, user=user, flag_id=flag_id, to_status="review")
+        # The event keeps the ask after the task leaves review and the column is cleared.
+        return change_status(db, user=user, flag_id=flag_id, to_status="review",
+                             event_details={"needs_from_you": needs})
     except Exception:
         db.rollback()  # or the caller's next commit would save the first half
         raise

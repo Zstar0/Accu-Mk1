@@ -196,6 +196,36 @@ def test_starting_work_again_clears_what_was_needed(db):
     assert (f.status, f.needs_from_you) == ("in_progress", None)
 
 
+def test_the_stored_event_keeps_the_ask_after_the_task_leaves_review(db):
+    f = _raise_general(db, actor=1, title="t")
+    service.handback(db, user=_user(1), flag_id=f.id, comment="x", needs_from_you=" approve it ")
+    service.change_status(db, user=_user(1), flag_id=f.id, to_status="in_progress")
+    db.expire_all()
+    assert f.needs_from_you is None
+    moves = [(e.to_value, e.details) for e in f.events if e.event_type == "status_changed"]
+    assert moves == [("review", {"needs_from_you": "approve it"}), ("in_progress", None)]
+
+
+def test_a_handback_sends_each_person_one_slack_dm(db):
+    """Through the real sink and bus, as the Slack notifier subscribes."""
+    import asyncio
+    from flags.bus import FlagEventBus, SSEEventSink
+    from slack_notify.planner import plan_dms
+    f = _raise_general(db, actor=1, title="t", assignee=2)
+    service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=3)
+
+    async def received():
+        bus = FlagEventBus()
+        sub = bus.subscribe(None, system=True)
+        seams.set_event_sink(SSEEventSink(bus))
+        service.handback(db, user=_admin(8), flag_id=f.id, comment="x", needs_from_you="y")
+        service.add_comment(db, user=_admin(8), flag_id=f.id, body="An ordinary comment")
+        return [await asyncio.wait_for(sub.get(), 5) for _ in range(3)]
+    events = asyncio.run(received())
+    planned = [(e["event_type"], sorted(p.user_id for p in plan_dms(db, e))) for e in events]
+    assert planned == [("commented", []), ("status_changed", [1, 2, 3]), ("commented", [1, 2, 3])]
+
+
 def test_retitle(db):
     f = _raise_general(db, actor=1, title="Old", assignee=2)
     assert service.retitle(db, user=_user(2), flag_id=f.id, title="New").title == "New"

@@ -46,6 +46,8 @@ def plan_dms(db, event: dict) -> list[PlannedDM]:
     etype = event.get("event_type")
     flag = event.get("flag") or {}
     actor_id = event.get("actor_id")
+    if etype == "commented" and (event.get("details") or {}).get("handback"):
+        return []   # the status change that follows it notifies the same people
     planned: dict[int, str] = {}   # user_id -> category (first match wins)
 
     def consider(user_id, category):
