@@ -637,9 +637,10 @@ def summary(db: Session, *, user_id: int, user=None) -> dict:
 
 def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
                 event_details=None) -> FlagComment:
-    """A mention adds the user as a watcher, except on a private or group task: there it
-    never shares, so whoever cannot already see the task is left out and listed on the
-    returned comment as `dropped_mentions` (not stored)."""
+    """A mention notifies the user and adds them as a watcher. On a private or group task
+    it only notifies: a watcher row would outlast their group membership. There, whoever
+    cannot already see the task is left out and listed on the returned comment as
+    `dropped_mentions` (not stored)."""
     # Only a mention can bring someone in, so only a mention needs the lock.
     flag = (_lock_visible_flag if mention_ids else get_visible_flag)(db, user, flag_id)
     if not permissions.can(user, "comment", flag):
@@ -659,9 +660,9 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
     db.add(c)
     db.flush()  # populate c.id for attachment linkage
     _link_attachments(db, flag.id, c.id, c.body)
-    # A mention loops the user in: add as a watcher (silent — no watcher_added
-    # event; dedup against existing participants).
-    for uid in valid:
+    # A mention loops the user in: add as a watcher (silent, no watcher_added
+    # event; dedup against existing participants). Never on a private or group task.
+    for uid in ([] if flag.visibility in visibility.RESTRICTED else valid):
         exists = db.execute(select(FlagParticipant).where(
             FlagParticipant.flag_id == flag.id,
             FlagParticipant.user_id == uid)).scalar_one_or_none()
