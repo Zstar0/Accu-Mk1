@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, Lock, Users } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { FlagResponse, FlagStatus } from '@/lib/flags-api'
 import type { FlagTypeDef } from '@/components/flags/flag-catalog'
@@ -22,6 +22,7 @@ import {
   STATUS_DOT,
   OPEN_STATUSES,
 } from '@/components/flags/flag-status'
+import { VISIBILITY_LABELS } from '@/components/flags/flag-visibility'
 import { FlagAvatar } from '@/components/flags/FlagAvatar'
 
 /**
@@ -96,7 +97,8 @@ export function TypePillCell({ def }: { def: FlagTypeDef }) {
   )
 }
 
-/** Title plus the search-hit marker when the match came from a comment. */
+/** Title with its visibility icon, AI chip and search-hit marker (the match came
+ *  from a comment). A task in review adds a second line with the ask. */
 export function TitleCell({
   flag,
   search,
@@ -104,21 +106,53 @@ export function TitleCell({
   flag: FlagResponse
   search?: FlagSearchMeta
 }) {
+  const aiChip = flag.ai_requested_at
+    ? 'AI do it'
+    : flag.ai_last_at
+      ? 'AI'
+      : null
+  const ask = flag.status === 'review' ? flag.needs_from_you : null
   return (
-    <span
-      className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground"
-      title={search ? search.snippet : flag.title}
-    >
-      <span className="truncate">{flag.title}</span>
-      {search && (
-        <span
-          className="shrink-0 rounded-full bg-[var(--flag-unread)]/15 px-1.5 text-[9px] font-medium text-foreground/70"
-          title={search.snippet}
-        >
-          💬
-        </span>
+    <div className="min-w-0">
+      <span
+        className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground"
+        title={search ? search.snippet : flag.title}
+      >
+        {flag.visibility === 'private' && (
+          <Lock
+            role="img"
+            aria-label={VISIBILITY_LABELS.private}
+            className="h-3 w-3 shrink-0 text-muted-foreground"
+          />
+        )}
+        {flag.visibility === 'group' && (
+          <Users
+            role="img"
+            aria-label={VISIBILITY_LABELS.group}
+            className="h-3 w-3 shrink-0 text-muted-foreground"
+          />
+        )}
+        <span className="truncate">{flag.title}</span>
+        {aiChip && (
+          <span className="shrink-0 rounded-full border px-1.5 text-[9px] font-medium text-foreground/70">
+            {aiChip}
+          </span>
+        )}
+        {search && (
+          <span
+            className="shrink-0 rounded-full bg-[var(--flag-unread)]/15 px-1.5 text-[9px] font-medium text-foreground/70"
+            title={search.snippet}
+          >
+            💬
+          </span>
+        )}
+      </span>
+      {ask && (
+        <div className="truncate text-[11px] text-muted-foreground" title={ask}>
+          Needs from you: {ask}
+        </div>
       )}
-    </span>
+    </div>
   )
 }
 

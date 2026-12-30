@@ -1,6 +1,10 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { createElement, type ReactNode } from 'react'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FlagResponse, FlagSearchHit } from '@/lib/flags-api'
+import type * as UseFlags from '@/hooks/use-flags'
+import { flagKeys } from '@/hooks/use-flags'
 import { EMPTY_FLAG_FILTER } from '@/components/flags/flag-filter'
 import { useTaskList } from '@/components/tasks/use-task-list'
 
@@ -16,6 +20,12 @@ vi.mock('@/hooks/use-flags', async orig => {
     useFlagSearch: (...args: unknown[]) => useFlagSearch(...args),
   }
 })
+
+const listFlags = vi.fn()
+vi.mock('@/lib/flags-api', async orig => ({
+  ...((await orig()) as Record<string, unknown>),
+  listFlags: (...args: unknown[]) => listFlags(...args),
+}))
 
 function flag(id: number, title: string, status = 'open'): FlagResponse {
   return {
@@ -72,7 +82,7 @@ describe('useTaskList', () => {
     const { result } = renderHook(() =>
       useTaskList('raised', { ...EMPTY_FLAG_FILTER, status: 'all_open' })
     )
-    expect(useFlagsList).toHaveBeenCalledWith('raised')
+    expect(useFlagsList).toHaveBeenCalledWith('raised', undefined)
     expect(result.current.total).toBe(3)
     expect(ids(result.current.visibleFlags)).toEqual([1, 3])
     expect(result.current.unreadCount).toBe(1)
@@ -84,7 +94,7 @@ describe('useTaskList', () => {
       useTaskList('unread', EMPTY_FLAG_FILTER)
     )
     // Unread is FE-only: the tab query holds a valid FlagTab.
-    expect(useFlagsList).toHaveBeenCalledWith('assigned')
+    expect(useFlagsList).toHaveBeenCalledWith('assigned', undefined)
     expect(ids(result.current.visibleFlags)).toEqual([9])
     expect(result.current.total).toBe(1)
   })
@@ -104,7 +114,7 @@ describe('useTaskList', () => {
       query(q === 'pipette' ? hits : [])
     )
     const { result } = renderHook(() =>
-      useTaskList('assigned', { ...EMPTY_FLAG_FILTER, text: 'pipette' })
+      useTaskList('todo', { ...EMPTY_FLAG_FILTER, text: 'pipette' })
     )
     await waitFor(() => expect(ids(result.current.visibleFlags)).toEqual([3]))
     expect(useFlagSearch).toHaveBeenCalledWith('pipette')
@@ -113,11 +123,52 @@ describe('useTaskList', () => {
     )
   })
 
+  it('To do drops tasks in review and tasks with my AI', () => {
+    useFlagsList.mockReturnValue(
+      query([
+        flag(1, 'Mine'),
+        flag(2, 'Handed back', 'review'),
+        { ...flag(3, 'With AI'), ai_requested_at: '2026-12-30T00:00:00Z' },
+      ])
+    )
+    const { result } = renderHook(() => useTaskList('todo', EMPTY_FLAG_FILTER))
+    expect(ids(result.current.visibleFlags)).toEqual([1])
+    expect(result.current.total).toBe(1)
+  })
+
+  it('a hand back updates the Waiting on me rows and count from one fetch', async () => {
+    const actual = await vi.importActual<typeof UseFlags>('@/hooks/use-flags')
+    useFlagsList.mockImplementation(actual.useFlagsList)
+    listFlags.mockResolvedValue([flag(1, 'First', 'review')])
+    const client = new QueryClient()
+    const { result } = renderHook(
+      () => useTaskList('waiting', EMPTY_FLAG_FILTER),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client }, children),
+      }
+    )
+    await waitFor(() => expect(result.current.waitingCount).toBe(1))
+    expect(ids(result.current.visibleFlags)).toEqual([1])
+    expect(listFlags).toHaveBeenCalledTimes(1)
+    expect(listFlags).toHaveBeenCalledWith('assigned', { status: 'review' })
+
+    // What the stream glue does on a flag event.
+    listFlags.mockResolvedValue([
+      flag(1, 'First', 'review'),
+      flag(2, 'Second', 'review'),
+    ])
+    await act(() => client.invalidateQueries({ queryKey: flagKeys.lists() }))
+    await waitFor(() => expect(result.current.waitingCount).toBe(2))
+    expect(ids(result.current.visibleFlags)).toEqual([1, 2])
+    expect(listFlags).toHaveBeenCalledTimes(2)
+  })
+
   it('activity returns an empty list', () => {
     const { result } = renderHook(() =>
       useTaskList('activity', EMPTY_FLAG_FILTER)
     )
-    expect(useFlagsList).toHaveBeenCalledWith('assigned')
+    expect(useFlagsList).toHaveBeenCalledWith('assigned', undefined)
     expect(result.current.visibleFlags).toEqual([])
     expect(result.current.total).toBe(0)
     expect(result.current.isLoading).toBe(false)
