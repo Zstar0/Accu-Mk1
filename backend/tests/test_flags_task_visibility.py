@@ -1,9 +1,12 @@
 """Private and group tasks: hidden by visibility_clause (lists) and get_visible_flag (points)."""
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
+import boards.models  # noqa: F401  (make_db creates the board tables too)
 from flags import seams, service, visibility
 from flags.errors import NotFoundError
 from flags.models import FlagFlag
@@ -131,3 +134,68 @@ def test_list_gate_and_point_gate_agree_for_every_level_and_viewer(db):
         pointed = {f.title for f in flags if visibility.can_see(db, viewer, f)}
         assert listed == expected, name
         assert pointed == expected, name
+
+
+# --- one test per surface (spec 6.4); each also shows that someone on the task sees it ---
+def test_slack_digest_leaves_a_private_task_out(db):
+    from slack_notify import digest
+    due = datetime(2026, 12, 1)
+    for f in (_private(db, actor=1, title="secret", assignee=2),
+              _raise_general(db, actor=1, title="team", assignee=9)):
+        service.set_due(db, user=_user(1), flag_id=f.id, due_at=due)
+    for uid, title in ((2, "secret"), (9, "team")):
+        stats = digest.compute_stats(db, uid, now=datetime(2026, 12, 30), user=_user(uid))
+        assert (stats["assigned_open"], stats["unread"], stats["oldest_overdue"]["title"]) == (1, 1, title)
+
+
+def test_watches_list_leaves_out_a_private_task(db):
+    from flags import watches
+    from flags.models import FlagEntityWatch
+    f = _private(db, actor=1, title="secret")
+    common = dict(entity_type="sub_sample", entity_id="1", status="armed", created_by=1,
+                  condition={"field": "state", "equals": "received"})
+    on_it = FlagEntityWatch(watch_flag_id=f.id, action={"kind": "create_flag", "title": "x"}, **common)
+    comments_on_it = FlagEntityWatch(action={"kind": "comment", "flag_id": f.id, "body": "x"}, **common)
+    db.add_all([on_it, comments_on_it])
+    db.commit()
+    assert {w.id for w in watches.list_watches(db, user=_user(1))} == {on_it.id, comments_on_it.id}
+    assert watches.list_watches(db, user=_user(9)) == []
+    with pytest.raises(NotFoundError):
+        watches.list_watches(db, user=_user(9), flag_id=f.id)
+
+
+def test_board_rollup_leaves_out_a_private_task(db):
+    from boards import service as boards_service
+    from boards.models import Board, BoardNode
+    board = Board(slug="org", name="Org")
+    db.add(board)
+    db.flush()
+    db.add(BoardNode(board_id=board.id, kind="entity", entity_type="document", entity_id="SOP-0001"))
+    db.commit()
+    f = service.create_flag(db, user=_user(1), entity_type="document", entity_id="SOP-0001",
+                            type="task", title="secret", visibility="private")
+    assert boards_service.board_open_flags(db, _user(1), "org") == [f]
+    assert boards_service.board_open_flags(db, _user(9), "org") == []
+
+
+def test_attachment_download_answers_not_found_on_a_private_task(db, monkeypatch):
+    from flags import routes
+    monkeypatch.setattr(seams, "_ATTACHMENT_STORAGE", seams.InMemoryAttachmentStorage())
+    f = _private(db, actor=1, title="secret")
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    att = service.add_attachment(db, user=_user(1), flag_id=f.id, data=png, filename="s.png")
+    assert routes.get_attachment(att.id, db=db, user=_user(1)).body == png
+    with pytest.raises(HTTPException) as e:
+        routes.get_attachment(att.id, db=db, user=_user(9))
+    assert e.value.status_code == 404
+
+
+def test_flag_link_chips_leave_out_a_private_task(db):
+    from flags import routes
+    f = _private(db, actor=1, title="secret")
+    team = _raise_general(db, actor=1, title="team")
+    service.add_flag_link(db, user=_user(1), flag_id=team.id, other_id=f.id)
+    chips = lambda uid: [c.title for c in  # noqa: E731
+                         routes.get_flag(team.id, db=db, user=_user(uid)).flag_links]
+    assert chips(1) == ["secret"]
+    assert chips(9) == []

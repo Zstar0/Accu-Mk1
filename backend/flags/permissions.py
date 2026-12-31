@@ -54,10 +54,14 @@ def can_change_visibility(user, flag, *, in_flag_group: bool, to_level: str) -> 
     """A person's act, never an agent's. A group task belongs to its group: the assignee
     or any member. A private task: the raiser or the assignee. A team or everyone task:
     the raiser or an admin, plus the assignee between those two levels only. Anyone can
-    assign such a task to themselves, so its assignee may not take it private."""
+    assign such a task to themselves, so its assignee may not take it private. On top of
+    that, only the creator or an admin moves any task to private: the others lose it."""
     uid = getattr(user, "id", None)
     role = getattr(user, "role", None)
     if uid is None or role == "agent":
+        return False
+    if (to_level == "private" and flag.visibility != "private"
+            and uid != flag.created_by and role != "admin"):
         return False
     if flag.visibility == "group":
         return in_flag_group or uid == flag.assignee_id

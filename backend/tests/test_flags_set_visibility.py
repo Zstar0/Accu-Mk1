@@ -139,6 +139,29 @@ def test_group_member_can_change_a_group_task(db):
     assert db.get(FlagFlag, f.id).visibility == "team" and db.get(FlagFlag, f.id).group_id is None
 
 
+def test_only_the_creator_or_an_admin_takes_a_group_task_private(db):
+    GROUPS.update({1: {7}, 4: {7}, 8: {7}})
+    for refused, assignee in ((_user(4), None), (_user(4), 4), (_user(2), 2)):   # member, both, assignee
+        f = _group(db, actor=1, title="t", group_id=7, assignee=assignee)
+        with pytest.raises(PermissionDeniedError, match="not allowed to change who can see"):
+            service.set_visibility(db, user=refused, flag_id=f.id, visibility="private")
+        db.refresh(f)
+        assert (f.visibility, f.group_id) == ("group", 7) and _changes(db, f) == []
+    for allowed in (_user(1), _admin(8)):
+        f = _group(db, actor=1, title="t", group_id=7)
+        assert service.set_visibility(db, user=allowed, flag_id=f.id,
+                                      visibility="private").visibility == "private"
+
+
+def test_the_private_rule_gives_nobody_outside_the_group_a_new_right(db):
+    GROUPS[4] = {7}
+    f = _group(db, actor=1, title="t", group_id=7)                    # its creator left the group
+    service.add_watcher(db, user=_user(4), flag_id=f.id, user_id=8)
+    for outsider in (_user(1), _admin(8)):
+        with pytest.raises(PermissionDeniedError):
+            service.set_visibility(db, user=outsider, flag_id=f.id, visibility="private")
+
+
 def test_group_task_creator_outside_the_group_may_not_but_the_assignee_may(db):
     f = _group(db, actor=1, title="t", group_id=7, assignee=2)
     with pytest.raises(PermissionDeniedError):

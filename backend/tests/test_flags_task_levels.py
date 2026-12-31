@@ -165,7 +165,7 @@ def test_group_with_tasks_cannot_be_deleted(db, status):
     f = _new(db, _user(1), visibility="group", group_id=g.id)
     if status != "open":
         service.change_status(db, user=_user(1), flag_id=f.id, to_status=status)
-    with pytest.raises(ConflictError, match="group has tasks; move them first"):
+    with pytest.raises(ConflictError, match="group has tasks; deactivate it instead"):
         groups_service.delete_group(db, g.id)
     assert db.get(UserGroup, g.id) is not None
 
