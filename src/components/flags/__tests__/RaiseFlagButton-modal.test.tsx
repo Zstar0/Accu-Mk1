@@ -4,8 +4,16 @@ import { useUIStore } from '@/store/ui-store'
 import type { FlagType } from '@/lib/flags-api'
 import { FlagsFlyout } from '@/components/flags/FlagsFlyout'
 import { RaiseFlagButton } from '@/components/flags/RaiseFlagButton'
+import { CrmActivityPanel } from '@/components/customers/CrmActivityPanel'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 
-// The compose inside the real flags flyout, a modal Sheet, against the same
+// The compose inside a modal host, the flags flyout above all, against the same
 // button on an ordinary page.
 vi.setConfig({ testTimeout: 15000 })
 
@@ -178,7 +186,69 @@ describe('compose inside the flags flyout', () => {
   })
 })
 
+describe('compose inside any other modal host', () => {
+  it.each([
+    [
+      'a dialog',
+      () => (
+        <Dialog open>
+          <DialogContent>
+            <DialogTitle>Vials</DialogTitle>
+            <RaiseFlagButton />
+          </DialogContent>
+        </Dialog>
+      ),
+    ],
+    [
+      'a sheet',
+      () => (
+        <Sheet open>
+          <SheetContent>
+            <SheetTitle>Worksheet</SheetTitle>
+            <RaiseFlagButton />
+          </SheetContent>
+        </Sheet>
+      ),
+    ],
+    [
+      'the CRM panel',
+      () => (
+        <CrmActivityPanel
+          customerKey="wp:1"
+          item={{ id: 'acti_1', type: 'note', title: 'Call' } as never}
+          onClose={vi.fn()}
+        />
+      ),
+    ],
+  ])('the wheel scrolls it in %s', async (_host, host) => {
+    render(host())
+    fireEvent.click(
+      await screen.findByRole('button', { name: /raise a flag/i })
+    )
+    await screen.findByPlaceholderText('What needs attention?')
+    expect(wheelScrolls(dialog())).toBe(true)
+  })
+})
+
 describe('compose on an ordinary page', () => {
+  it('stays non-modal inside a popover that is not modal itself', async () => {
+    render(
+      <>
+        <button type="button">Behind</button>
+        <Popover>
+          <PopoverTrigger>More</PopoverTrigger>
+          <PopoverContent>
+            <RaiseFlagButton />
+          </PopoverContent>
+        </Popover>
+      </>
+    )
+    fireEvent.click(button('More'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Raise a flag' }))
+    await screen.findByPlaceholderText('What needs attention?')
+    expect(button('Behind')).toBeInTheDocument()
+  })
+
   it('leaves the page behind it usable', async () => {
     render(
       <>

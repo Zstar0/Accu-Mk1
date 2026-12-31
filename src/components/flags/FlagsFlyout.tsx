@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps } from 'react'
+import { useEffect, useState } from 'react'
 import { Flag, HelpCircle, List, Plus, Table2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
@@ -19,7 +19,6 @@ import type { FlagTab, FlagResponse } from '@/lib/flags-api'
 import { FlagCard } from '@/components/flags/FlagCard'
 import { FlagTable } from '@/components/flags/FlagTable'
 import { FlagThread } from '@/components/flags/FlagThread'
-import { InFlagsFlyoutContext } from '@/components/flags/flyout-context'
 import { FlagActivityFeed } from '@/components/flags/FlagActivityFeed'
 import { FlagsFilterBar } from '@/components/flags/FlagsFilterBar'
 import {
@@ -110,15 +109,6 @@ function GuideLink() {
       <HelpCircle className="size-3.5" aria-hidden="true" />
       Guide
     </a>
-  )
-}
-
-/** The sheet, telling everything inside it that it is in the flyout. */
-function FlyoutSheet(props: ComponentProps<typeof Sheet>) {
-  return (
-    <InFlagsFlyoutContext.Provider value={true}>
-      <Sheet {...props} />
-    </InFlagsFlyoutContext.Provider>
   )
 }
 
@@ -263,7 +253,7 @@ export function FlagsFlyout() {
   const filteredOut = hasFlags && visibleFlags.length === 0 && !searchPending
 
   return (
-    <FlyoutSheet
+    <Sheet
       open={open}
       onOpenChange={isOpen => {
         if (!isOpen) {
@@ -541,7 +531,7 @@ export function FlagsFlyout() {
           </>
         )}
       </SheetContent>
-    </FlyoutSheet>
+    </Sheet>
   )
 }
 

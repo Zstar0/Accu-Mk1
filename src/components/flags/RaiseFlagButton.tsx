@@ -1,4 +1,4 @@
-import { useContext, useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import {
   Popover,
@@ -27,7 +27,6 @@ import { useFlagUsers, nameForUser } from '@/components/flags/flag-users'
 import { entityLabel } from '@/components/flags/flag-entity'
 import { VisibilitySelect } from '@/components/flags/VisibilitySelect'
 import { useLabAnchored } from '@/components/flags/use-lab-anchored'
-import { InFlagsFlyoutContext } from '@/components/flags/flyout-context'
 
 const TEAM_LEVEL: { visibility: FlagVisibility; groupId: number | null } = {
   visibility: 'team',
@@ -78,7 +77,6 @@ export function RaiseFlagButton({
   targetLabel?: string
 }) {
   const create = useCreateFlag()
-  const inFlyout = useContext(InFlagsFlyoutContext)
   const users = useFlagUsers()
   // Active item kinds a general task can anchor to (General Task, Purchase
   // Task, …). Falls back to the general_task builtin so the compose always has
@@ -92,6 +90,7 @@ export function RaiseFlagButton({
     !presetEntity && candidates != null && candidates.length > 0
 
   const [open, setOpen] = useState(false)
+  const [modal, setModal] = useState(false)
   const [type, setType] = useState<string>('blocker')
   const [title, setTitle] = useState('')
   const [assigneeId, setAssigneeId] = useState<number | null>(defaultAssigneeId)
@@ -220,10 +219,14 @@ export function RaiseFlagButton({
 
   return (
     <Popover
-      // Not modal on a page: that would stop people scrolling behind it.
-      modal={inFlyout}
+      modal={modal}
       open={open}
       onOpenChange={o => {
+        // A modal sheet or dialog locks scrolling, which also stops the wheel in
+        // a popover opened from it, unless that popover is modal too. Radix marks
+        // the lock on the body. On a page there is none: stay non-modal, so
+        // people can still scroll behind this.
+        if (o) setModal(document.body.hasAttribute('data-scroll-locked'))
         setOpen(o)
         if (!o) reset()
       }}
