@@ -826,3 +826,23 @@ it('the dialog sends visibility and ai_requested', async () => {
 ## Not in this plan
 
 Left for later plans, by the spec's build order: personal AI connections and the `via` writer, the workspace login and its default-deny anchors, suggestions, check-ins, source fields, the Task tools switch and the `tasks_only` agent kind, group membership logging, moving a deactivated group's tasks, documents.
+
+### Found during the build
+
+- Plan 3 (identity): Slack never DMs the person who made a change. When a person's own AI hands a task back over
+  a personal connection, that person is the actor, so "entering review notifies the assignee" sends nothing.
+  With `via` set, the planner must still DM the person.
+- Plans 3 and 4: turn on the `AI do it` controls (the frontend constant from ruling R35) when a personal AI
+  connection can exist. The connector's hand back tool must say that a task already in `review` is refused: the
+  AI marks a task `in_progress` when it starts.
+- Plan 2: a person moving a task to Review by hand cannot type the "needs from you" line; only a hand back sets it.
+- Follow-up, any time: automated-flag lookups match only `status == "open"`
+  (`backend/lims_analyses/hplc_native.py:187, :229`; `backend/sub_samples/service.py:256`). Use the shared open
+  list, so a flag in review or in progress is not duplicated and can clear itself.
+- Follow-up, any time: `change_status` takes no row lock, so finishing a task at the same instant someone turns
+  the AI request on can leave the request set on a finished task.
+- Follow-up, any time: `groups.service.delete_group` checks for tasks and then deletes without a lock.
+- Follow-up, any time: a refusal is lost if the thread closes before the reply, because `onError` is passed to
+  `mutate()`; and a custom general item kind counts as a lab item until the kind list has loaded.
+- Follow-up, any time: in a full frontend run the first `FlagsFlyout` and `RaiseFlagButton` tests hit the 5 s
+  timeout on first import and their late renders leak into the next test. The same happens on master.

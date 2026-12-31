@@ -641,8 +641,15 @@ with more power than its person; private work leaks.
 | Data going to AI vendors | Tasks and documents a person's AI reads go to that vendor under that person's plan. Lab data is off by default. A team rule on which plans are allowed is the Handler's (section 11) |
 
 **Rollback.** Every column has a default that keeps today's behaviour. The connector is its own container: stop
-it. Workspace logins and personal connections do not exist until someone creates them. The previous Mk1 image
-runs against the new columns.
+it. Workspace logins and personal connections do not exist until someone creates them.
+The previous Mk1 image runs against the new columns, with two effects that must be handled first. (1) Its
+visibility check does not know the `visibility` column, so every private and group task becomes readable by
+every login, in lists, search, live updates and Slack. (2) Its open-status list has no `review`, so a blocking
+flag in `review` stops holding its certificate in both publish gates, and such a task cannot be moved until the
+new image is back. So prefer rolling forward. Before an image rollback: run
+`UPDATE flag_flags SET status='in_progress' WHERE status='review'`, and count the rows with
+`visibility IN ('private','group')`; if there are any, export them and move them aside before the old image
+starts.
 
 ## 8. How each kit piece lands
 
