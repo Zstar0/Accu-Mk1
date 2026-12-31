@@ -84,6 +84,12 @@ class SampleIn:
     analytes: tuple[str, ...] = ()
     external_uid: Optional[str] = None
 
+    @property
+    def priority_id(self) -> str:
+        """Key into the engine's priority maps. A sample born in Mk1 has no
+        external uid, so it goes by its sample id, as in the inbox."""
+        return self.external_uid or self.sample_id
+
 
 @dataclass(frozen=True)
 class FlagIn:
@@ -201,8 +207,8 @@ def build_ready_rows(
     flag_types: Iterable[FlagTypeIn],
     priorities: Mapping[str, str],
     services_of: Mapping[int, set],
-    # uid -> resolved {key, rank, source_level, source_id}; drives the row's
-    # PriorityGlyph. `priorities` stays the legacy string for sort_key.
+    # priority_id -> resolved {key, rank, source_level, source_id}; drives the
+    # row's PriorityGlyph. `priorities` stays the legacy string for sort_key.
     effective_priorities: Optional[Mapping[str, dict]] = None,
     tiers: Iterable[TierIn],
     groups: Iterable[GroupIn],
@@ -323,10 +329,8 @@ def build_ready_rows(
                 "verified": sum(1 for v in live.values() if v in LIVE_LINE_STATES),
                 "pending": pending,
             },
-            "priority": priorities.get(s.external_uid or "", "normal") if s.external_uid else "normal",
-            "effective_priority": (
-                (effective_priorities or {}).get(s.external_uid) if s.external_uid else None
-            ),
+            "priority": priorities.get(s.priority_id, "normal"),
+            "effective_priority": (effective_priorities or {}).get(s.priority_id),
             "sla": sla,
             # Parked, not dropped: the page shows held rows in their own
             # section with the flag title as the reason; totals skip them.

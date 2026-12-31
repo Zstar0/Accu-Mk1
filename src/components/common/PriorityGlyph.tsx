@@ -93,6 +93,8 @@ export function PriorityGlyph({
         SIZE[size].box,
         TEXT[def.color],
         tinted && TINT[def.color],
+        // The box is icon-sized; a label needs it to grow.
+        showLabel && 'w-auto px-1.5',
         def.pulse && 'motion-safe:animate-pulse',
         className
       )}
