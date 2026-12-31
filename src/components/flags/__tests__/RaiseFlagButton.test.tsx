@@ -217,6 +217,16 @@ describe('RaiseFlagButton level and AI do it', () => {
     })
   })
 
+  it('Cancel drops a half-made Group choice', async () => {
+    await openWith('Plan the offsite')
+    pick(levelSelect(), 'Group')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    fireEvent.click(screen.getByRole('button', { name: /raise a flag/i }))
+    expect(levelSelect()).toHaveTextContent('Lab team')
+    expect(screen.getByRole('button', { name: 'Raise flag' })).toBeEnabled()
+  })
+
   it('goes back to the lab team when the anchor becomes a lab item', async () => {
     await openWith('Check this vial')
     pick(levelSelect(), 'Private')

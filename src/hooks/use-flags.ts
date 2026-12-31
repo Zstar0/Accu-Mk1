@@ -298,14 +298,18 @@ export function useSetAiRequest(flagId: number) {
   })
 }
 
-/** Rename → thread + lists + summary. */
+/** Rename → thread + lists + summary. Stays pending until the thread has
+ *  reloaded, so the old title never shows again in between. */
 export function useRetitleFlag(flagId: number) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (title: string) => retitleFlag(flagId, title),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
+      const reloaded = qc.invalidateQueries({
+        queryKey: flagKeys.detail(flagId),
+      })
       invalidateListsAndSummary(qc)
+      return reloaded
     },
   })
 }

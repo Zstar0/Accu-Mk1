@@ -451,7 +451,15 @@ export function RaiseFlagButton({
         </div>
 
         <div className="flex justify-end gap-2 pt-1">
-          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setOpen(false)
+              // The select unmounts with the popover and forgets it too.
+              setPickingGroup(false)
+            }}
+          >
             Cancel
           </Button>
           <Button size="sm" disabled={!canSubmit} onClick={submit}>
