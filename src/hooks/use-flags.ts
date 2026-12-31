@@ -207,6 +207,15 @@ function invalidateListsAndSummary(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: flagKeys.summary() })
 }
 
+/** Thread + lists + summary. Return it from `onSuccess`: the mutation then stays
+ *  pending until the thread has reloaded, so a control showing its `variables`
+ *  while pending never falls back to the old value in between. */
+function reloadThreadAndLists(qc: QueryClient, flagId: number) {
+  const reloaded = qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
+  invalidateListsAndSummary(qc)
+  return reloaded
+}
+
 // --- mutations ---
 
 /** Raise a new flag → refresh every list + the summary badge. */
@@ -279,10 +288,7 @@ export function useSetVisibility(flagId: number) {
       visibility: FlagVisibility
       group_id?: number | null
     }) => setVisibility(flagId, visibility, group_id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
-      invalidateListsAndSummary(qc)
-    },
+    onSuccess: () => reloadThreadAndLists(qc, flagId),
   })
 }
 
@@ -291,26 +297,16 @@ export function useSetAiRequest(flagId: number) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (on: boolean) => setAiRequest(flagId, on),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
-      invalidateListsAndSummary(qc)
-    },
+    onSuccess: () => reloadThreadAndLists(qc, flagId),
   })
 }
 
-/** Rename → thread + lists + summary. Stays pending until the thread has
- *  reloaded, so the old title never shows again in between. */
+/** Rename → thread + lists + summary. */
 export function useRetitleFlag(flagId: number) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (title: string) => retitleFlag(flagId, title),
-    onSuccess: () => {
-      const reloaded = qc.invalidateQueries({
-        queryKey: flagKeys.detail(flagId),
-      })
-      invalidateListsAndSummary(qc)
-      return reloaded
-    },
+    onSuccess: () => reloadThreadAndLists(qc, flagId),
   })
 }
 

@@ -56,6 +56,7 @@ import type {
   FlagStatus,
   CommentResponse,
   EventResponse,
+  FlagResponse,
 } from '@/lib/flags-api'
 import { flagTypeDef } from '@/components/flags/flag-catalog'
 import { useFlagTypesMap } from '@/services/flag-types'
@@ -134,8 +135,6 @@ export function FlagThread({
   const assign = useAssignFlag(flagId)
   const addComment = useAddComment(flagId)
   const setDueM = useSetDue(flagId)
-  const setLevel = useSetVisibility(flagId)
-  const setAi = useSetAiRequest(flagId)
   const labAnchored = useLabAnchored(flag?.entity_type ?? null)
 
   const [draft, setDraft] = useState('')
@@ -516,32 +515,12 @@ export function FlagThread({
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-start gap-x-4 gap-y-2">
-          <VisibilitySelect
-            key={flag.id}
-            value={flag.visibility}
-            groupId={flag.group_id}
-            onChange={(visibility, group_id) =>
-              setLevel.mutate(
-                { visibility, group_id },
-                { onError: showRefusal }
-              )
-            }
-            labAnchored={labAnchored}
-            disabled={setLevel.isPending}
-          />
-          <div className="flex h-8 items-center gap-2">
-            <Switch
-              id={`flag-ai-${flag.id}`}
-              checked={flag.ai_requested_at != null}
-              disabled={!isOpen || setAi.isPending}
-              onCheckedChange={on => setAi.mutate(on, { onError: showRefusal })}
-            />
-            <Label htmlFor={`flag-ai-${flag.id}`} className="text-xs">
-              AI do it
-            </Label>
-          </div>
-        </div>
+        <ThreadLevelAndAi
+          key={flag.id}
+          flag={flag}
+          labAnchored={labAnchored}
+          isOpen={isOpen}
+        />
 
         {/* Watchers: real list from the detail API (add / remove / self-toggle). */}
         <div className="mt-3">
@@ -839,6 +818,48 @@ function ThreadTitle({
         </Button>
       )}
     </>
+  )
+}
+
+/** Who can see it, and the AI switch. Each shows the new value while its change is
+ *  pending. Keyed by flag id, so a pending value never shows on another task. */
+function ThreadLevelAndAi({
+  flag,
+  labAnchored,
+  isOpen,
+}: {
+  flag: FlagResponse
+  labAnchored: boolean
+  isOpen: boolean
+}) {
+  const setLevel = useSetVisibility(flag.id)
+  const setAi = useSetAiRequest(flag.id)
+  const level = setLevel.isPending ? setLevel.variables : flag
+  const aiOn = setAi.isPending ? setAi.variables : flag.ai_requested_at != null
+
+  return (
+    <div className="mt-3 flex flex-wrap items-start gap-x-4 gap-y-2">
+      <VisibilitySelect
+        value={level.visibility}
+        groupId={level.group_id ?? null}
+        onChange={(visibility, group_id) =>
+          setLevel.mutate({ visibility, group_id }, { onError: showRefusal })
+        }
+        labAnchored={labAnchored}
+        disabled={setLevel.isPending}
+      />
+      <div className="flex h-8 items-center gap-2">
+        <Switch
+          id={`flag-ai-${flag.id}`}
+          checked={aiOn}
+          disabled={!isOpen || setAi.isPending}
+          onCheckedChange={on => setAi.mutate(on, { onError: showRefusal })}
+        />
+        <Label htmlFor={`flag-ai-${flag.id}`} className="text-xs">
+          AI do it
+        </Label>
+      </div>
+    </div>
   )
 }
 

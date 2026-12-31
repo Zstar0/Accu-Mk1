@@ -217,6 +217,18 @@ describe('RaiseFlagButton level and AI do it', () => {
     })
   })
 
+  it('scrolls inside the space Radix reports, so the buttons stay reachable', async () => {
+    await openWith('Sweep the bench')
+    // jsdom has no layout: this pins the classes, not the scrolling.
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveClass(
+      'max-h-(--radix-popover-content-available-height)',
+      'overflow-y-auto'
+    )
+    for (const name of ['Raise flag', 'Cancel'])
+      expect(dialog).toContainElement(screen.getByRole('button', { name }))
+  })
+
   it('Cancel drops a half-made Group choice', async () => {
     await openWith('Plan the offsite')
     pick(levelSelect(), 'Group')

@@ -23,6 +23,9 @@ vi.mock('sonner', () => ({ toast: { error: toastError } }))
 const ME = 1
 let flag: FlagDetailResponse
 let writes: { call: string; body: unknown }[]
+/** Holds back the thread reload that follows a write, while set. */
+let reloadGate: Promise<void> | null
+let heldReloads: number
 /** Answers a write: a refusal text, or undefined to accept it. */
 let onWrite: (call: string, body: unknown) => string | undefined
 
@@ -76,12 +79,18 @@ function respond(path: string): unknown {
 beforeEach(() => {
   flag = detail()
   writes = []
+  reloadGate = null
+  heldReloads = 0
   onWrite = () => undefined
   toastError.mockClear()
   useAuthStore.setState({ user: { id: ME, role: 'standard' } as AuthUser })
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0] ?? ''
     const method = init?.method ?? 'GET'
+    if (path === '/api/flags/7' && method === 'GET' && reloadGate) {
+      heldReloads += 1
+      await reloadGate
+    }
     if (method === 'GET' || path.endsWith('/read'))
       return Response.json(respond(path))
     const call = `${method} ${path}`
@@ -226,6 +235,71 @@ describe('FlagThread AI do it', () => {
   it('is disabled on a resolved or closed task', async () => {
     await show({ status: 'resolved' })
     expect(aiSwitch()).toBeDisabled()
+  })
+})
+
+describe('FlagThread shows the new value from the reply to the reload', () => {
+  /** Run a change whose reload hangs, look, let the reload land, look again. */
+  async function duringReload(
+    after: Partial<FlagDetailResponse>,
+    change: () => void,
+    look: (reloading: boolean) => void
+  ) {
+    let release: () => void = () => undefined
+    reloadGate = new Promise<void>(resolve => (release = resolve))
+    onWrite = () => {
+      flag = detail(after)
+      return undefined
+    }
+    change()
+    await waitFor(() => expect(heldReloads).toBe(1))
+    // Let the reply settle the mutation, if it is going to.
+    await act(() => new Promise(resolve => setTimeout(resolve, 30)))
+    look(true)
+    await act(async () => release())
+    await waitFor(() => look(false))
+  }
+
+  it('level', async () => {
+    await show()
+    await duringReload(
+      { visibility: 'private' },
+      () => {
+        openSelect(level())
+        fireEvent.click(screen.getByRole('option', { name: 'Private' }))
+      },
+      reloading => {
+        expect(level()).toHaveTextContent('Private')
+        expect(level().hasAttribute('disabled')).toBe(reloading)
+      }
+    )
+  })
+
+  it('AI do it', async () => {
+    await show()
+    await duringReload(
+      { ai_requested_at: '2026-12-30T11:00:00Z' },
+      () => fireEvent.click(aiSwitch()),
+      reloading => {
+        expect(aiSwitch()).toBeChecked()
+        expect(aiSwitch().hasAttribute('disabled')).toBe(reloading)
+      }
+    )
+  })
+
+  it('title', async () => {
+    await show()
+    await duringReload(
+      { title: 'Order more vials' },
+      () =>
+        fireEvent.keyDown(rename('Order more vials'), {
+          key: 'Enter',
+        }),
+      () =>
+        expect(
+          screen.getByRole('heading', { name: 'Order more vials' })
+        ).toBeInTheDocument()
+    )
   })
 })
 
