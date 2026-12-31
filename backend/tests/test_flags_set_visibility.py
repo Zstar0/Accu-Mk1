@@ -510,3 +510,26 @@ def test_comment_route_reports_dropped_mentions(client):
                                           "title": "t", "visibility": "private"}).json()["id"]
     r = client.post(f"/api/flags/{fid}/comments", json={"body": "hey", "mention_ids": [9]})
     assert r.status_code == 201 and r.json()["mentions"] == [] and r.json()["dropped_mentions"] == [9]
+
+
+def test_only_the_creator_or_an_admin_moves_a_group_task_to_another_group(db):
+    """Moving it to another group takes it from this one, like taking it private."""
+    GROUPS.update({1: {7, 8}, 4: {7, 8}, 9: {7, 8}})
+    for refused, assignee in ((_user(4), None), (_user(4), 4)):       # a member, a member who is assignee
+        f = _group(db, actor=1, title="t", group_id=7, assignee=assignee)
+        with pytest.raises(PermissionDeniedError, match="not allowed to change who can see"):
+            service.set_visibility(db, user=refused, flag_id=f.id, visibility="group", group_id=8)
+        db.refresh(f)
+        assert (f.visibility, f.group_id) == ("group", 7) and _changes(db, f) == []
+    for allowed in (_user(1), _admin(9)):
+        f = _group(db, actor=1, title="t", group_id=7)
+        moved = service.set_visibility(db, user=allowed, flag_id=f.id, visibility="group", group_id=8)
+        assert (moved.visibility, moved.group_id) == ("group", 8)
+
+
+def test_a_group_member_still_opens_a_group_task_up_and_asking_for_its_own_group_changes_nothing(db):
+    GROUPS.update({1: {7}, 4: {7}})
+    f = _group(db, actor=1, title="t", group_id=7)
+    same = service.set_visibility(db, user=_user(4), flag_id=f.id, visibility="group", group_id=7)
+    assert (same.visibility, same.group_id) == ("group", 7) and _changes(db, f) == []
+    assert service.set_visibility(db, user=_user(4), flag_id=f.id, visibility="team").visibility == "team"

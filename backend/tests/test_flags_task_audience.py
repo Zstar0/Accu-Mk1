@@ -1,13 +1,16 @@
 """Live updates and Slack follow the task visibility rule."""
 import asyncio
 import threading
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import update
+from sqlalchemy.orm import sessionmaker
 
 from flags import bus as flag_bus
 from flags import seams, service, visibility
-from flags.errors import BadRequestError
+from flags.errors import BadRequestError, PermissionDeniedError
 from flags.bus import FlagEventBus, Subscription
 from flags.models import FlagFlag
 from slack_notify import planner
@@ -28,6 +31,9 @@ def _sub(bus, user_id, **kw):
 
 def _last():
     return seams.EVENT_SINK.events[-1]
+
+
+_PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 
 
 # --- the bus rule ---------------------------------------------------------
@@ -458,3 +464,74 @@ def test_a_reaction_reaches_a_new_watcher_without_autoflush(db):
     ev = _last()
     assert ev["event_type"] == "comment_reaction"
     assert ev["audience"] == {"users": [1, 2, 3], "strict": True}
+
+
+# --- a level change that lands while another writer is at work -----------------
+@pytest.mark.parametrize("act", [
+    lambda db, f: service.add_comment(db, user=_user(2), flag_id=f.id, body="x"),
+    lambda db, f: service.change_status(db, user=_user(2), flag_id=f.id, to_status="in_progress"),
+    lambda db, f: service.set_due(db, user=_user(2), flag_id=f.id, due_at=datetime(2027, 1, 5)),
+    lambda db, f: service.add_attachment(db, user=_user(2), flag_id=f.id, data=_PNG, filename="a.png"),
+], ids=["comment", "status", "due", "attachment"])
+def test_an_event_carries_the_level_in_force_when_it_is_written(db, monkeypatch, act):
+    """The task went private after this writer read it: its event must not go to everyone."""
+    seams.set_attachment_storage_for_tests(seams.InMemoryAttachmentStorage())
+    f = _raise_general(db, actor=1, title="t", assignee=2)
+    real = service._refresh_level
+
+    def refresh(session, flag):
+        with sessionmaker(bind=db.get_bind())() as other:
+            other.execute(update(FlagFlag).where(FlagFlag.id == flag.id).values(visibility="private"))
+            other.commit()
+        return real(session, flag)
+    monkeypatch.setattr(service, "_refresh_level", refresh)
+    act(db, f)
+    assert _last()["audience"] == {"users": [1, 2], "strict": True}
+    assert _last()["flag"]["visibility"] == "private"
+
+
+def test_the_level_refresh_keeps_this_writers_own_changes_without_autoflush(db):
+    f = _raise_general(db, actor=1, title="t", assignee=2)
+    db.autoflush = False
+    service.change_status(db, user=_user(2), flag_id=f.id, to_status="in_progress")
+    service.set_visibility(db, user=_user(1), flag_id=f.id, visibility="private")
+    db.expire_all()
+    got = db.get(FlagFlag, f.id)
+    assert (got.status, got.visibility) == ("in_progress", "private")
+    assert _last()["event_type"] == "visibility_changed"
+    assert _last()["audience"] == {"users": [1, 2], "strict": True}
+
+
+# --- taking a watcher off a private or group task --------------------------------
+def _watchers(db, flag):
+    return sorted(p.user_id for p in service.list_watchers(db, flag.id))
+
+
+def test_a_watcher_cannot_take_another_watcher_off_a_private_task(db):
+    f = _private(db, actor=1, title="t", assignee=2)
+    for uid in (3, 5):
+        service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=uid)
+    with pytest.raises(PermissionDeniedError, match="not allowed to remove a watcher"):
+        service.remove_watcher(db, user=_user(3), flag_id=f.id, user_id=5)
+    assert 5 in _watchers(db, f)
+    service.remove_watcher(db, user=_user(3), flag_id=f.id, user_id=3)         # anyone may leave
+    service.remove_watcher(db, user=_user(2), flag_id=f.id, user_id=5)         # the assignee may
+    assert 3 not in _watchers(db, f) and 5 not in _watchers(db, f)
+
+
+def test_only_a_member_or_the_assignee_takes_a_watcher_off_a_group_task(db):
+    GROUPS.update({1: {7}, 4: {7}})
+    f = _group(db, actor=1, title="t", group_id=7)
+    for uid in (3, 5):
+        service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=uid)
+    with pytest.raises(PermissionDeniedError, match="not allowed to remove a watcher"):
+        service.remove_watcher(db, user=_user(3), flag_id=f.id, user_id=5)     # a watcher from outside
+    service.remove_watcher(db, user=_user(4), flag_id=f.id, user_id=5)         # a member
+    assert _watchers(db, f) == [3]
+
+
+def test_anyone_still_takes_a_watcher_off_a_lab_team_task(db):
+    f = _raise_general(db, actor=1, title="t")
+    service.add_watcher(db, user=_user(1), flag_id=f.id, user_id=3)
+    service.remove_watcher(db, user=_user(9), flag_id=f.id, user_id=3)
+    assert 3 not in _watchers(db, f)

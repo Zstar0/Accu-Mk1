@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import and_, event, or_, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
 from flags import catalog, permissions, seams, types_service, visibility
@@ -115,14 +116,29 @@ def _audience(db, flag) -> Optional[dict]:
     return own if anchor is None else {**own, "and": anchor}
 
 
+def _refresh_level(db, flag) -> None:
+    """Read the task's level again under its row lock, so an event's audience is the level
+    in force when this writer commits: a level change waits for this writer, and this writer
+    for a level change. Without it a comment written while the task goes private would be
+    sent to everyone. Only the two level columns are read, so this writer's other unflushed
+    changes stay. Skipped when this writer is the one changing the level: it holds the lock
+    already, and a re-read would undo the change. SQLite ignores the lock."""
+    state = sa_inspect(flag)
+    if (state.attrs.visibility.history.has_changes()
+            or state.attrs.group_id.history.has_changes()):
+        return
+    db.refresh(flag, attribute_names=("visibility", "group_id"), with_for_update=True)
+
+
 def _audit(db, flag, actor_id, event_type, *, from_value=None, to_value=None, details=None):
     """Write the audit row now; STAGE the sink event to fire after commit.
 
     Accepts a FlagFlag object (preferred — enables the summary) so the emitted
     event can carry a post-mutation snapshot. Pass the object, not the id.
     """
-    # Before db.add(row): this can flush, and a row flushed before it is staged
+    # Before db.add(row): both can flush, and a row flushed before it is staged
     # never gets its event_id stamped on the commit=False path.
+    _refresh_level(db, flag)
     audience = _audience(db, flag)
     row = FlagEvent(flag_id=flag.id, actor_id=actor_id, event_type=event_type,
                     from_value=from_value, to_value=to_value, details=details)
@@ -782,9 +798,15 @@ def add_watcher(db: Session, *, user, flag_id, user_id) -> FlagParticipant:
 
 
 def remove_watcher(db: Session, *, user, flag_id, user_id) -> None:
-    flag = get_visible_flag(db, user, flag_id)
+    """On a private or group task a watcher row is that person's access, so taking someone
+    else off follows the rule for bringing them in. Anyone may take themselves off."""
+    flag = _lock_visible_flag(db, user, flag_id)
     if not permissions.can(user, "watch", flag):
         raise PermissionDeniedError("not allowed")
+    if (flag.visibility not in visibility.OPEN_LEVELS
+            and user_id != getattr(user, "id", None)
+            and not permissions.can_share(user, flag, in_flag_group=_in_flag_group(db, user, flag))):
+        raise PermissionDeniedError("not allowed to remove a watcher")
     row = db.execute(
         select(FlagParticipant).where(FlagParticipant.flag_id == flag.id,
                                       FlagParticipant.user_id == user_id)
@@ -1020,8 +1042,8 @@ def add_flag_link(db: Session, *, user, flag_id: int, other_id: int) -> FlagLink
     link = FlagLink(flag_id=lo, linked_flag_id=hi, added_by=getattr(user, "id", None))
     db.add(link)
     actor = getattr(user, "id", None)
-    _audit(db, flag, actor, "flag_link_added", to_value=str(other_id))
-    _audit(db, other, actor, "flag_link_added", to_value=str(flag_id))
+    for one, two in sorted(((flag, other), (other, flag)), key=lambda pair: pair[0].id):
+        _audit(db, one, actor, "flag_link_added", to_value=str(two.id))  # id order: see _refresh_level
     _commit_and_emit(db)
     db.refresh(link)
     return link
@@ -1039,8 +1061,8 @@ def remove_flag_link(db: Session, *, user, flag_id: int, link_id: int) -> None:
         raise NotFoundError(f"link {link_id} not found on flag {flag_id}")
     db.delete(link)
     actor = getattr(user, "id", None)
-    _audit(db, flag, actor, "flag_link_removed", from_value=str(other_id))
-    _audit(db, other, actor, "flag_link_removed", from_value=str(flag_id))
+    for one, two in sorted(((flag, other), (other, flag)), key=lambda pair: pair[0].id):
+        _audit(db, one, actor, "flag_link_removed", from_value=str(two.id))  # id order: see _refresh_level
     _commit_and_emit(db)
 
 
@@ -1200,7 +1222,8 @@ def set_visibility(db: Session, *, user, flag_id: int, visibility: str,
     people who just lost the task get none and see it gone on their next load."""
     flag = _lock_visible_flag(db, user, flag_id)
     if not permissions.can_change_visibility(
-            user, flag, in_flag_group=_in_flag_group(db, user, flag), to_level=visibility):
+            user, flag, in_flag_group=_in_flag_group(db, user, flag), to_level=visibility,
+            to_group_id=group_id):
         raise PermissionDeniedError("not allowed to change who can see this task")
     if (flag.visibility, flag.group_id) == (visibility, group_id):
         return flag

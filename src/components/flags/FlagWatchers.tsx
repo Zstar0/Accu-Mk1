@@ -143,7 +143,11 @@ export function FlagWatchers({
                 type="button"
                 aria-label={`Remove ${nameForUser(users, w.user_id)}`}
                 className="text-muted-foreground hover:text-destructive"
-                onClick={() => remove.mutate(w.user_id)}
+                onClick={() =>
+                  remove.mutate(w.user_id, {
+                    onError: e => toast.error(apiErrorMessage(e)),
+                  })
+                }
               >
                 <X className="h-3 w-3" />
               </button>

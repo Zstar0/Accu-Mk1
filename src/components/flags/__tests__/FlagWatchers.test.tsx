@@ -11,6 +11,8 @@ vi.mock('@/lib/flags-api', async orig => ({
   ...((await orig()) as object),
   ...api,
 }))
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { error: toastError } }))
 vi.mock('@/components/flags/flag-users', () => ({
   useFlagUsers: () => new Map(),
   nameForUser: (_m: unknown, id: number | null) =>
@@ -50,5 +52,28 @@ describe('FlagWatchers', () => {
     )
     fireEvent.click(await screen.findByRole('button', { name: /unwatch/i }))
     await waitFor(() => expect(api.removeWatcher).toHaveBeenCalledWith(1, 7))
+  })
+
+  it("shows the server's reason when taking another watcher off is refused", async () => {
+    const reason = 'not allowed to remove a watcher'
+    api.removeWatcher.mockRejectedValueOnce(
+      Object.assign(new Error('403'), { detail: reason })
+    )
+    toastError.mockClear()
+    const { FlagWatchers } = await import('@/components/flags/FlagWatchers')
+    render(
+      <FlagWatchers
+        flagId={1}
+        currentUserId={9}
+        watchers={[{ user_id: 7, added_at: '', added_by: null }]}
+      />
+    )
+    fireEvent.click(await screen.findByRole('button', { name: /1 watching/i }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove User 7' })
+    )
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledExactlyOnceWith(reason)
+    )
   })
 })
