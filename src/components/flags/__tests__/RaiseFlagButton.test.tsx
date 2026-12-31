@@ -217,7 +217,7 @@ describe('RaiseFlagButton level and AI do it', () => {
     })
   })
 
-  it('scrolls inside the space Radix reports, so the buttons stay reachable', async () => {
+  it('caps the dialog at the height Radix reports, with overflow scrolling', async () => {
     await openWith('Sweep the bench')
     // jsdom has no layout: this pins the classes, not the scrolling.
     const dialog = screen.getByRole('dialog')

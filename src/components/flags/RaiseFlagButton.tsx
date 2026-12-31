@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useContext, useId, useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import {
   Popover,
@@ -27,6 +27,7 @@ import { useFlagUsers, nameForUser } from '@/components/flags/flag-users'
 import { entityLabel } from '@/components/flags/flag-entity'
 import { VisibilitySelect } from '@/components/flags/VisibilitySelect'
 import { useLabAnchored } from '@/components/flags/use-lab-anchored'
+import { InFlagsFlyoutContext } from '@/components/flags/flyout-context'
 
 const TEAM_LEVEL: { visibility: FlagVisibility; groupId: number | null } = {
   visibility: 'team',
@@ -77,6 +78,7 @@ export function RaiseFlagButton({
   targetLabel?: string
 }) {
   const create = useCreateFlag()
+  const inFlyout = useContext(InFlagsFlyoutContext)
   const users = useFlagUsers()
   // Active item kinds a general task can anchor to (General Task, Purchase
   // Task, …). Falls back to the general_task builtin so the compose always has
@@ -218,6 +220,8 @@ export function RaiseFlagButton({
 
   return (
     <Popover
+      // Not modal on a page: that would stop people scrolling behind it.
+      modal={inFlyout}
       open={open}
       onOpenChange={o => {
         setOpen(o)
