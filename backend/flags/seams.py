@@ -6,6 +6,7 @@ Defaults wire Mk1, but the core depends only on these callables.
 """
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from dataclasses import dataclass
@@ -13,6 +14,8 @@ from pathlib import Path
 from typing import Callable, Optional, Protocol
 
 from sqlalchemy.orm import Session
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -233,13 +236,15 @@ def is_view_scoped(entity_type) -> bool:
 
 
 def visibility_clause(db: Session, user):
-    """SQL predicate over FlagFlag: for every registered type that scopes visibility,
-    (entity_type IS NULL) OR (entity_type != T) OR (entity_id IN <visible ids>). Types
-    without the seam add nothing; unanchored general tasks always pass. A closure that
-    raises hides that whole type (fail closed). Slice 2 adds this to every list query."""
-    from sqlalchemy import and_, or_, true
+    """SQL predicate over FlagFlag: the task's own level (flags.visibility.clause) AND, for
+    every registered type that scopes visibility, (entity_type IS NULL) OR
+    (entity_type != T) OR (entity_id IN <visible ids>). Types without the seam add
+    nothing. A closure that raises hides that whole type (fail closed). Slice 2 adds this
+    to every list query."""
+    from sqlalchemy import and_, or_
+    from flags import visibility  # lazy: visibility imports this module
     from flags.models import FlagFlag
-    clauses = []
+    clauses = [visibility.clause(db, user)]
     for spec in list(_REGISTRY.values()):
         if spec.visible_entity_ids is None:
             continue
@@ -252,7 +257,7 @@ def visibility_clause(db: Session, user):
         if sub is None:
             continue
         clauses.append(or_(not_this_type, FlagFlag.entity_id.in_(sub)))
-    return and_(*clauses) if clauses else true()
+    return and_(*clauses)
 
 
 def resolve_audience(db: Session, entity_type, entity_id) -> Optional[dict]:
@@ -282,7 +287,7 @@ _MEMBERSHIP_RESOLVER = None
 
 def set_membership_resolver(fn) -> None:
     """Host hook: fn(db, user) -> (frozenset[group_id], is_admin). The SSE stream route
-    calls resolve_membership once per connection."""
+    calls resolve_membership on connect, then about once a minute."""
     global _MEMBERSHIP_RESOLVER
     _MEMBERSHIP_RESOLVER = fn
 
@@ -295,6 +300,8 @@ def resolve_membership(db: Session, user) -> tuple[frozenset, bool]:
         gids, adm = _MEMBERSHIP_RESOLVER(db, user)
         return frozenset(gids), bool(adm) and active
     except Exception:  # noqa: BLE001
+        log.warning("flags.resolve_membership_failed user_id=%s",
+                    getattr(user, "id", None), exc_info=True)
         return frozenset(), False
 
 
@@ -312,8 +319,9 @@ def resolve_descendants(db: Session, entity_type: str, entity_id: str) -> list:
 
 
 # --- virtual item kinds (Phase 2 slice 7) --------------------------------
-def resolve_virtual_kind(db: Session, entity_type: str):
+def resolve_virtual_kind(db: Session, entity_type: str, *, active_only: bool = True):
     """Return the active FlagItemKind row for `entity_type`, or None.
+    `active_only=False` also finds a retired kind, for tasks that already sit on it.
 
     A "virtual kind" is a user-managed category (general_task, purchase_task, …)
     a flag anchors to WITHOUT a registered entity seam and WITHOUT a Mk1 row —
@@ -334,12 +342,10 @@ def resolve_virtual_kind(db: Session, entity_type: str):
         return None
     from sqlalchemy import select
     from models import FlagItemKind
-    return db.execute(
-        select(FlagItemKind).where(
-            FlagItemKind.slug == entity_type,
-            FlagItemKind.is_active.is_(True),
-        )
-    ).scalar_one_or_none()
+    stmt = select(FlagItemKind).where(FlagItemKind.slug == entity_type)
+    if active_only:
+        stmt = stmt.where(FlagItemKind.is_active.is_(True))
+    return db.execute(stmt).scalar_one_or_none()
 
 
 # --- user provider -------------------------------------------------------

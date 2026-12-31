@@ -7,7 +7,7 @@ from urllib.parse import quote
 _ENTITY_LABEL = {"sample": "Sample", "sub_sample": "Vial", "worksheet": "Worksheet",
                  "order": "Order"}
 _STATUS_LABEL = {"open": "Open", "in_progress": "In progress", "blocked": "Blocked",
-                 "resolved": "Resolved", "closed": "Closed"}
+                 "review": "Review", "resolved": "Resolved", "closed": "Closed"}
 
 _ACTION = {
     "assigned": "{actor} assigned you a flag",
@@ -78,6 +78,12 @@ def build_message(event: dict, category: str, actor_label: str,
         blocks.insert(1, {"type": "section",
                           "text": {"type": "mrkdwn",
                                    "text": f"> {_esc(excerpt[:_EXCERPT_MAX])}"}})
+    ask = flag.get("needs_from_you")
+    if event.get("to_value") == "review" and ask:
+        # Own section: an escaped 500 char ask plus the title could pass
+        # Slack's 3000 char section limit.
+        blocks.insert(1, {"type": "section",
+                          "text": {"type": "mrkdwn", "text": f"Needs from you: {_esc(ask)}"}})
     if interactive:
         # Emitted ONLY when the interactions endpoint is live (signing secret
         # present). All three buttons show on every DM; the endpoint enforces

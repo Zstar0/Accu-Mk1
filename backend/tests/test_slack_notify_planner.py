@@ -82,6 +82,15 @@ def test_status_change_creator_watcher_assignee(db):
     assert PlannedDM(user_id=5, category="status_changes") in out
 
 
+def test_handback_comment_is_silent_and_its_status_change_dms_each_person_once(db):
+    f = _flag(db, created_by=1, assignee_id=5, watchers=(4, 5))
+    assert plan_dms(db, _event(f, "commented", actor_id=9, details={"handback": True})) == []
+    out = plan_dms(db, _event(f, "status_changed", actor_id=9, to_value="review"))
+    assert sorted(p.user_id for p in out) == [1, 4, 5]
+    ordinary = plan_dms(db, _event(f, "commented", actor_id=9))
+    assert sorted(p.user_id for p in ordinary) == [1, 4, 5]
+
+
 def test_prefs_filter_disabled_master_and_category(db):
     f = _flag(db, created_by=1, watchers=(4, 6))
     db.add(SlackDmPrefs(user_id=4, enabled=False))

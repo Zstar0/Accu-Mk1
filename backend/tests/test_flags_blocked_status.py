@@ -32,7 +32,7 @@ def _user(id=1, role="standard"):
 def test_blocked_in_catalog():
     from flags import catalog
     assert "blocked" in catalog.STATUSES
-    assert catalog.OPEN_STATES == ("open", "in_progress", "blocked")
+    assert catalog.OPEN_STATES == ("open", "in_progress", "blocked", "review")
 
 
 def test_can_transition_to_blocked_and_counts_as_open(db):

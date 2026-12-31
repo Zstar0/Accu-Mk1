@@ -75,6 +75,10 @@ def update_group(db: Session, group_id: int, **fields) -> UserGroup:
 
 def delete_group(db: Session, group_id: int) -> None:
     g = get_group(db, group_id)
+    from flags.models import FlagFlag  # lazy, like the imports below
+    if db.execute(select(FlagFlag.id).where(FlagFlag.group_id == g.id)
+                  .limit(1)).scalar_one_or_none() is not None:
+        raise ConflictError("group has tasks; deactivate it instead")
     used = db.execute(select(UserGroupMember.id)
                       .where(UserGroupMember.group_id == g.id).limit(1)).scalar_one_or_none()
     if used is None:

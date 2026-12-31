@@ -40,6 +40,21 @@ describe('activityVerb', () => {
       'commented'
     )
   })
+  it.each([
+    [
+      'visibility_changed',
+      'team',
+      'private',
+      'changed who can see this from Lab team to Private',
+    ],
+    ['visibility_changed', 'group:3', 'group:4', 'moved this to another group'],
+    ['ai_requested', null, null, 'turned on AI do it'],
+    ['ai_request_cleared', null, null, 'updated this: AI do it turned off'],
+    ['retitled', 'Old', 'New', 'renamed this from “Old” to “New”'],
+  ])('%s from %s to %s', (event_type, from_value, to_value, phrase) => {
+    const i = { ...base, event_type, from_value, to_value }
+    expect(activityVerb(i, 7, opts)).toBe(phrase)
+  })
   it('falls back for unknown types', () => {
     expect(activityVerb({ ...base, event_type: 'weird' }, 7, opts)).toBe(
       'updated this'

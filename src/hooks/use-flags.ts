@@ -13,6 +13,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import {
   listFlags,
   listEntityFlags,
@@ -29,6 +30,9 @@ import {
   addReaction,
   removeReaction,
   setDue,
+  setVisibility,
+  setAiRequest,
+  retitleFlag,
   searchFlags,
   entitySearch,
   armWatch,
@@ -37,6 +41,7 @@ import {
   type FlagTab,
   type ListFlagsParams,
   type FlagStatus,
+  type FlagVisibility,
   type CreateFlagBody,
   type ActivityPage,
   type ArmWatchBody,
@@ -202,6 +207,15 @@ function invalidateListsAndSummary(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: flagKeys.summary() })
 }
 
+/** Thread + lists + summary. Return it from `onSuccess`: the mutation then stays
+ *  pending until the thread has reloaded, so a control showing its `variables`
+ *  while pending never falls back to the old value in between. */
+function reloadThreadAndLists(qc: QueryClient, flagId: number) {
+  const reloaded = qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
+  invalidateListsAndSummary(qc)
+  return reloaded
+}
+
 // --- mutations ---
 
 /** Raise a new flag → refresh every list + the summary badge. */
@@ -213,7 +227,9 @@ export function useCreateFlag() {
   })
 }
 
-/** Append a comment (with optional @mentions) → only the open thread changes. */
+/** Append a comment (with optional @mentions) → only the open thread changes.
+ *  On a private or group task the server drops a mention of someone who cannot
+ *  see it; the author is told, since that person got nothing. */
 export function useAddComment(flagId: number) {
   const qc = useQueryClient()
   return useMutation({
@@ -224,8 +240,16 @@ export function useAddComment(flagId: number) {
       body: string
       mentionIds?: number[]
     }) => addComment(flagId, body, mentionIds),
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) }),
+    onSuccess: comment => {
+      const dropped = comment.dropped_mentions?.length ?? 0
+      if (dropped > 0)
+        toast.warning(
+          dropped === 1
+            ? '1 person you mentioned cannot see this task and was not notified.'
+            : `${dropped} people you mentioned cannot see this task and were not notified.`
+        )
+      return qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
+    },
   })
 }
 
@@ -250,6 +274,39 @@ export function useChangeStatus(flagId: number) {
       qc.invalidateQueries({ queryKey: flagKeys.detail(flagId) })
       invalidateListsAndSummary(qc)
     },
+  })
+}
+
+/** Change who can see a task → thread + lists + summary. */
+export function useSetVisibility(flagId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      visibility,
+      group_id,
+    }: {
+      visibility: FlagVisibility
+      group_id?: number | null
+    }) => setVisibility(flagId, visibility, group_id),
+    onSuccess: () => reloadThreadAndLists(qc, flagId),
+  })
+}
+
+/** Turn "AI do it" on or off → thread + lists + summary. */
+export function useSetAiRequest(flagId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) => setAiRequest(flagId, on),
+    onSuccess: () => reloadThreadAndLists(qc, flagId),
+  })
+}
+
+/** Rename → thread + lists + summary. */
+export function useRetitleFlag(flagId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (title: string) => retitleFlag(flagId, title),
+    onSuccess: () => reloadThreadAndLists(qc, flagId),
   })
 }
 

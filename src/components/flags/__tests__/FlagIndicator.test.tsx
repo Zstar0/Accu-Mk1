@@ -20,6 +20,7 @@ vi.mock('@/services/flag-types', () => ({
   }),
   // RaiseFlagButton (rendered for the unflagged indicator) reads the catalog.
   useFlagTypes: () => ({ data: [] }),
+  useFlagEntityTypes: () => ({ data: [] }),
 }))
 
 const EMPTY: FlagRollup = {
@@ -45,6 +46,12 @@ function f(id: number, type = 'blocker'): FlagResponse {
     resolved_at: null,
     resolved_by: null,
     due_at: null,
+    visibility: 'team',
+    group_id: null,
+    ai_requested_at: null,
+    ai_requested_by: null,
+    needs_from_you: null,
+    ai_last_at: null,
   }
 }
 

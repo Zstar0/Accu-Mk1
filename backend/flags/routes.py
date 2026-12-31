@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import List, Optional
 
 from fastapi import (
@@ -14,19 +15,19 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from auth import get_current_user, require_admin
-from database import get_db
+from database import SessionLocal, get_db
 from flags import kinds_service, recurring, seams, service, types_service, watches
 from flags.bus import BUS
 from flags.errors import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from flags.schemas import (
-    ActivityItem, ActivityPage, AssignRequest, AttachmentResponse, CommentRequest,
+    ActivityItem, ActivityPage, AiRequestBody, AssignRequest, AttachmentResponse, CommentRequest,
     CommentResponse, CreateFlagRequest, DueRequest, EntityContext, EntityLinkOut,
     EntityLinkRequest, FlagDetailResponse, FlagLinkOut, FlagLinkRequest, FlagResponse,
     ArmWatchRequest, EntitySearchHit, FlagItemKindCreate, FlagItemKindResponse,
     FlagItemKindUpdate, FlagRecurringCreate, FlagRecurringResponse,
     FlagRecurringUpdate, FlagSearchHit, FlagTypeCreate, FlagTypeResponse, FlagTypeUpdate,
-    ReactionAggregate, StatusRequest, SummaryResponse, WatchResponse,
-    WatcherOut, WatcherRequest,
+    HandbackRequest, ReactionAggregate, RetitleRequest, StatusRequest, SummaryResponse,
+    WatchResponse, VisibilityRequest, WatcherOut, WatcherRequest,
 )
 
 router = APIRouter(prefix="/api/flags", tags=["flags"])
@@ -124,7 +125,8 @@ def create_flag(req: CreateFlagRequest, db: Session = Depends(get_db), user=Depe
         flag = service.create_flag(
             db, user=user, entity_type=req.entity_type, entity_id=req.entity_id,
             type=req.type, title=req.title, assignee_id=req.assignee_id,
-            first_comment=req.first_comment, due_at=req.due_at)
+            first_comment=req.first_comment, due_at=req.due_at,
+            visibility=req.visibility, group_id=req.group_id, ai_requested=req.ai_requested)
         return _with_entity(db, flag)
     except Exception as e:
         raise _http(e)
@@ -134,11 +136,15 @@ def create_flag(req: CreateFlagRequest, db: Session = Depends(get_db), user=Depe
 def list_flags(tab: str = Query("all_open"), status: Optional[str] = None,
                entity_type: Optional[str] = None, entity_id: Optional[str] = None,
                include_descendants: bool = False,
+               assignee_id: Optional[int] = None, ai_requested: Optional[bool] = None,
+               visibility: Optional[str] = None, group_id: Optional[int] = None,
                db: Session = Depends(get_db), user=Depends(get_current_user)):
     try:
         rows = service.list_flags(db, user_id=getattr(user, "id", None), tab=tab,
                                   status=status, entity_type=entity_type, entity_id=entity_id,
-                                  include_descendants=include_descendants, user=user)
+                                  include_descendants=include_descendants, user=user,
+                                  assignee_id=assignee_id, ai_requested=ai_requested,
+                                  visibility=visibility, group_id=group_id)
         return _with_entities(db, rows)
     except Exception as e:
         raise _http(e)
@@ -197,15 +203,39 @@ def _frame(event: dict) -> str:
     return frame + f"event: {payload['event_type']}\ndata: {json.dumps(payload)}\n\n"
 
 
+# With the 15 second keepalive wake, a removed member loses group events within 60 seconds.
+MEMBERSHIP_REFRESH_SECONDS = 45
+
+
+def _current_membership(user_id) -> Optional[tuple[frozenset, bool]]:
+    """(group ids, is_admin) for an open stream, read again from the database. None when the
+    account is missing or inactive. A failed read grants nothing and leaves the next refresh to
+    restore it. Sync: call it through asyncio.to_thread."""
+    try:
+        db = SessionLocal()
+        try:
+            user = seams.load_user(db, user_id)
+            if user is None or not user.is_active:
+                return None
+            return seams.resolve_membership(db, user)
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 : a database error must not disconnect everyone
+        logger.warning("flags.stream_membership_refresh_failed user_id=%s", user_id, exc_info=True)
+        return frozenset(), False
+
+
 @router.get("/stream")
 async def stream(request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     if not isinstance(db, Session):
         gids, adm = frozenset(), False
     else:
-        gids, adm = seams.resolve_membership(db, user)
-    sub = BUS.subscribe(getattr(user, "id", None), group_ids=gids, is_admin=adm)
+        gids, adm = await asyncio.to_thread(seams.resolve_membership, db, user)
+    user_id = getattr(user, "id", None)   # read now: the request's session is not ours in gen()
+    sub = BUS.subscribe(user_id, group_ids=gids, is_admin=adm)
 
     async def gen():
+        refresh_at = time.monotonic() + MEMBERSHIP_REFRESH_SECONDS
         yield ": connected\n\n"
         try:
             while True:
@@ -214,9 +244,19 @@ async def stream(request: Request, db: Session = Depends(get_db), user=Depends(g
                 try:
                     event = await asyncio.wait_for(sub.get(), timeout=15.0)
                 except asyncio.TimeoutError:
+                    event = None
+                # Refresh first, then check, then write: the event may have been queued
+                # under a membership this user has since lost.
+                if time.monotonic() >= refresh_at:
+                    membership = await asyncio.to_thread(_current_membership, user_id)
+                    if membership is None:
+                        break                 # account gone or deactivated: end the stream
+                    sub.refresh(*membership)
+                    refresh_at = time.monotonic() + MEMBERSHIP_REFRESH_SECONDS
+                if event is None:
                     yield ": keepalive\n\n"
-                    continue
-                yield _frame(event)
+                elif BUS._visible_to(sub, event):
+                    yield _frame(event)
         finally:
             sub.close()
 
@@ -509,6 +549,14 @@ def get_flag(flag_id: int, db: Session = Depends(get_db), user=Depends(get_curre
         raise _http(e)
 
 
+@router.patch("/{flag_id}", response_model=FlagResponse)
+def retitle(flag_id: int, req: RetitleRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        return _with_entity(db, service.retitle(db, user=user, flag_id=flag_id, title=req.title))
+    except Exception as e:
+        raise _http(e)
+
+
 @router.post("/{flag_id}/read", status_code=204)
 def mark_read(flag_id: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
     try:
@@ -543,11 +591,40 @@ def change_status(flag_id: int, req: StatusRequest, db: Session = Depends(get_db
         raise _http(e)
 
 
+@router.post("/{flag_id}/handback", response_model=FlagResponse)
+def handback(flag_id: int, req: HandbackRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        return _with_entity(db, service.handback(db, user=user, flag_id=flag_id, comment=req.comment,
+                                                 needs_from_you=req.needs_from_you,
+                                                 document_code=req.document_code))
+    except Exception as e:
+        raise _http(e)
+
+
 @router.put("/{flag_id}/due", response_model=FlagResponse)
 def set_due(flag_id: int, req: DueRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
     try:
         return _with_entity(db, service.set_due(db, user=user, flag_id=flag_id,
                                                 due_at=req.due_at), FlagResponse)
+    except Exception as e:
+        raise _http(e)
+
+
+@router.post("/{flag_id}/ai-request", response_model=FlagResponse)
+def set_ai_request(flag_id: int, req: AiRequestBody, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        return _with_entity(db, service.set_ai_request(db, user=user, flag_id=flag_id, on=req.on),
+                            FlagResponse)
+    except Exception as e:
+        raise _http(e)
+
+
+@router.post("/{flag_id}/visibility", response_model=FlagResponse)
+def set_visibility(flag_id: int, req: VisibilityRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    try:
+        return _with_entity(db, service.set_visibility(db, user=user, flag_id=flag_id,
+                                                       visibility=req.visibility,
+                                                       group_id=req.group_id), FlagResponse)
     except Exception as e:
         raise _http(e)
 

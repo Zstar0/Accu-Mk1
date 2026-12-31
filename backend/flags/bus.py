@@ -16,10 +16,14 @@ class Subscription:
                  group_ids=frozenset(), is_admin: bool = False, system: bool = False) -> None:
         self._bus = bus
         self.user_id = user_id
-        self.group_ids = frozenset(int(g) for g in group_ids)
-        self.is_admin = bool(is_admin)
+        self.refresh(group_ids, is_admin)
         self.system = bool(system)   # the Slack notifier: sees everything, DMs participants only
         self.queue: "asyncio.Queue[dict]" = asyncio.Queue(maxsize=1000)
+
+    def refresh(self, group_ids, is_admin: bool) -> None:
+        """Replace the membership this subscription is matched against."""
+        self.group_ids = frozenset(int(g) for g in group_ids)
+        self.is_admin = bool(is_admin)
 
     async def get(self) -> dict:
         return await self.queue.get()
@@ -73,17 +77,30 @@ class FlagEventBus:
 
     def _visible_to(self, sub: Subscription, event: dict) -> bool:
         """Producer-stamped `audience` (spec §6.4): None = everyone; {"groups": [...]} =
-        members of those groups, admins, and the system subscriber. The bus never
-        touches the database."""
+        members of those groups, admins, and the system subscriber. With "strict" (private
+        and group tasks) an admin role grants nothing: only "users" and members of
+        "groups" get it, and an "and" audience (the anchor's own) must also allow it.
+        The bus never touches the database."""
         aud = event.get("audience")
-        if sub.system or aud is None or sub.is_admin:
+        if sub.system or aud is None:
             return True
         try:
+            if not aud.get("strict"):
+                return self._passes_legacy(sub, aud)
             groups = {int(g) for g in (aud.get("groups") or [])}
+            users = {int(u) for u in (aud.get("users") or [])}
+            if sub.user_id not in users and not groups & sub.group_ids:
+                return False
+            anchor = aud.get("and")
+            return anchor is None or self._passes_legacy(sub, anchor)
         except Exception:  # noqa: BLE001 : malformed audience must not drop the
             # fan-out for the OTHER subscribers; fail closed for this one.
-            return False  # admin and system already returned True above
-        return bool(groups & sub.group_ids)
+            return False  # system already returned True above
+
+    @staticmethod
+    def _passes_legacy(sub: Subscription, aud: dict) -> bool:
+        """The non-strict rule: admins and members of "groups". Raises when malformed."""
+        return sub.is_admin or bool({int(g) for g in (aud.get("groups") or [])} & sub.group_ids)
 
 
 BUS = FlagEventBus()

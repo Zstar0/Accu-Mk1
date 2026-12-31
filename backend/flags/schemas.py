@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # `type` is now a DB-managed flag-type slug (Plan 5), validated server-side
 # against flag_types — so it is a free string on the wire, not a closed Literal.
-FlagStatus = Literal["open", "in_progress", "blocked", "resolved", "closed"]
+FlagStatus = Literal["open", "in_progress", "blocked", "review", "resolved", "closed"]
 FlagTab = Literal["assigned", "raised", "watching", "all_open"]
 
 
@@ -21,10 +21,22 @@ class CreateFlagRequest(BaseModel):
     assignee_id: Optional[int] = None
     first_comment: Optional[str] = None
     due_at: Optional[datetime] = None
+    visibility: Literal["private", "group", "team", "everyone"] = "team"
+    group_id: Optional[int] = None
+    ai_requested: bool = False
 
 
 class DueRequest(BaseModel):
     due_at: Optional[datetime] = None
+
+
+class VisibilityRequest(BaseModel):
+    visibility: Literal["private", "group", "team", "everyone"]
+    group_id: Optional[int] = None
+
+
+class AiRequestBody(BaseModel):
+    on: bool
 
 
 class CommentRequest(BaseModel):
@@ -38,6 +50,16 @@ class AssignRequest(BaseModel):
 
 class StatusRequest(BaseModel):
     to_status: FlagStatus
+
+
+class HandbackRequest(BaseModel):
+    comment: str
+    needs_from_you: str = Field(min_length=1, max_length=500)
+    document_code: Optional[str] = None
+
+
+class RetitleRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
 
 
 class WatcherRequest(BaseModel):
@@ -68,8 +90,11 @@ class CommentResponse(BaseModel):
     body: str
     audience: str
     mentions: List[int] = Field(default_factory=list)
+    # Set only on the reply to a new comment: mentioned, but cannot see the task.
+    dropped_mentions: List[int] = Field(default_factory=list)
     created_at: datetime
     edited_at: Optional[datetime]
+    via: Optional[str] = None
     reactions: List[ReactionAggregate] = Field(default_factory=list)
     model_config = ConfigDict(from_attributes=True)
 
@@ -87,6 +112,7 @@ class EventResponse(BaseModel):
     to_value: Optional[str]
     details: Optional[dict]
     created_at: datetime
+    via: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -135,6 +161,12 @@ class FlagResponse(BaseModel):
     resolved_at: Optional[datetime]
     resolved_by: Optional[int]
     due_at: Optional[datetime] = None
+    visibility: str = "team"
+    group_id: Optional[int] = None
+    ai_requested_at: Optional[datetime] = None
+    ai_requested_by: Optional[int] = None
+    needs_from_you: Optional[str] = None
+    ai_last_at: Optional[datetime] = None
     # Optional server-resolved entity context (label/sample_id/analyses/deep_link).
     entity: Optional[EntityContext] = None
     model_config = ConfigDict(from_attributes=True)

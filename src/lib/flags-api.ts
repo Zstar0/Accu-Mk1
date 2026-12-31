@@ -26,8 +26,11 @@ export type FlagStatus =
   | 'open'
   | 'in_progress'
   | 'blocked'
+  | 'review'
   | 'resolved'
   | 'closed'
+
+export type FlagVisibility = 'private' | 'group' | 'team' | 'everyone'
 
 export type FlagTab = 'assigned' | 'raised' | 'watching' | 'all_open'
 
@@ -52,6 +55,8 @@ export interface CommentResponse {
   edited_at: string | null
   /** Optional — backend always sends `[]`; older cached payloads may omit it. */
   reactions?: ReactionAggregate[]
+  via?: string | null
+  dropped_mentions?: number[]
 }
 
 /** Mirrors `EventResponse` — one audit-trail entry. */
@@ -63,6 +68,7 @@ export interface EventResponse {
   to_value: string | null
   details: Record<string, unknown> | null
   created_at: string
+  via?: string | null
 }
 
 /** Mirrors `DeepLink` — how the frontend navigates to a flagged entity.
@@ -106,6 +112,13 @@ export interface FlagResponse {
   resolved_by: number | null
   /** Optional deadline (Phase 2 slice 2); null when unset. */
   due_at: string | null
+  visibility: FlagVisibility
+  /** Set only when `visibility` is `group`. */
+  group_id: number | null
+  ai_requested_at: string | null
+  ai_requested_by: number | null
+  needs_from_you: string | null
+  ai_last_at: string | null
   /** Server-resolved entity context; absent when unresolvable (Plan 4). */
   entity?: EntityContext | null
 }
@@ -196,6 +209,9 @@ export interface CreateFlagBody {
   assignee_id?: number | null
   first_comment?: string | null
   due_at?: string | null
+  visibility?: FlagVisibility
+  group_id?: number | null
+  ai_requested?: boolean
 }
 
 /** Mirrors `FlagTypeResponse` — a row of the user-managed flag-type catalog
@@ -273,6 +289,10 @@ export interface ListFlagsParams {
   status?: FlagStatus
   entity_type?: string
   entity_id?: string
+  assignee_id?: number
+  ai_requested?: boolean
+  visibility?: FlagVisibility
+  group_id?: number
 }
 
 // --- endpoint functions ---
@@ -283,6 +303,12 @@ export const listFlags = (tab: FlagTab, params?: ListFlagsParams) => {
   if (params?.status) qs.set('status', params.status)
   if (params?.entity_type) qs.set('entity_type', params.entity_type)
   if (params?.entity_id) qs.set('entity_id', params.entity_id)
+  if (params?.assignee_id != null)
+    qs.set('assignee_id', String(params.assignee_id))
+  if (params?.ai_requested != null)
+    qs.set('ai_requested', String(params.ai_requested))
+  if (params?.visibility) qs.set('visibility', params.visibility)
+  if (params?.group_id != null) qs.set('group_id', String(params.group_id))
   return apiFetch<FlagResponse[]>(`/api/flags?${qs.toString()}`)
 }
 
@@ -381,6 +407,32 @@ export const changeStatus = (id: number, to_status: FlagStatus) =>
   apiFetch<FlagResponse>(`/api/flags/${id}/status`, {
     method: 'POST',
     body: JSON.stringify({ to_status }),
+  })
+
+/** `PATCH /api/flags/{id}`: rename. */
+export const retitleFlag = (id: number, title: string) =>
+  apiFetch<FlagResponse>(`/api/flags/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title }),
+  })
+
+/** `POST /api/flags/{id}/visibility`: change who can see it. `group_id` goes
+ *  with the `group` level only. */
+export const setVisibility = (
+  id: number,
+  visibility: FlagVisibility,
+  group_id?: number | null
+) =>
+  apiFetch<FlagResponse>(`/api/flags/${id}/visibility`, {
+    method: 'POST',
+    body: JSON.stringify({ visibility, group_id }),
+  })
+
+/** `POST /api/flags/{id}/ai-request`: turn "AI do it" on or off. */
+export const setAiRequest = (id: number, on: boolean) =>
+  apiFetch<FlagResponse>(`/api/flags/${id}/ai-request`, {
+    method: 'POST',
+    body: JSON.stringify({ on }),
   })
 
 /** `PUT /api/flags/{id}/due` — set, change, or clear (null) the due date. */

@@ -9,7 +9,11 @@ import { FlagsFilterBar } from '@/components/flags/FlagsFilterBar'
 import { RaiseFlagButton } from '@/components/flags/RaiseFlagButton'
 import { useFlagFilter } from '@/components/flags/use-flag-filter'
 import { TasksTable } from '@/components/tasks/TasksTable'
-import { TASKS_TABS, type TasksTab } from '@/components/tasks/tasks-tabs'
+import {
+  TASKS_TABS,
+  tabQuery,
+  type TasksTab,
+} from '@/components/tasks/tasks-tabs'
 import { useTaskList } from '@/components/tasks/use-task-list'
 import {
   useTasksPageSettings,
@@ -17,7 +21,10 @@ import {
 } from '@/components/tasks/tasks-page-settings'
 
 const EMPTY_COPY: Record<Exclude<TasksTab, 'activity'>, string> = {
-  assigned: 'Nothing assigned to you.',
+  waiting: 'Nothing is waiting on you.',
+  todo: 'Nothing to do right now.',
+  with_ai: 'Nothing is with your AI.',
+  my_groups: 'No open group tasks.',
   raised: "You haven't raised any open tasks.",
   watching: "You're not watching any tasks.",
   all_open: 'No open tasks.',
@@ -115,16 +122,25 @@ function TasksBody({
     searchPending,
     unreadIds,
     unreadCount,
+    waitingCount,
+    todoCount,
+    withAiCount,
     buckets,
+    assignedDots,
   } = useTaskList(tab, filter)
   // Widths live here only during a drag; the saved settings own them otherwise.
   const [liveSizing, setLiveSizing] = useState<ColumnSizingState | null>(null)
 
   const dots: Partial<Record<TasksTab, boolean>> = {
-    assigned: buckets.assigned,
+    ...assignedDots,
     raised: buckets.raised,
     watching: buckets.watching,
     all_open: buckets.allOpen,
+  }
+  const counts: Partial<Record<TasksTab, number>> = {
+    waiting: waitingCount,
+    todo: todoCount,
+    with_ai: withAiCount,
   }
   const loaded = !isLoading && !isError
   const filteredOut = total > 0 && visibleFlags.length === 0 && !searchPending
@@ -141,6 +157,11 @@ function TasksBody({
                 className="rounded-b-none border-b-2 border-transparent px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
               >
                 {t.label}
+                {(counts[t.value] ?? 0) > 0 && (
+                  <span className="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">
+                    {counts[t.value]}
+                  </span>
+                )}
                 {t.value === 'unread' && unreadCount > 0 && (
                   <span
                     className="ml-1 rounded-full px-1.5 text-[10px] font-semibold text-white"
@@ -166,7 +187,7 @@ function TasksBody({
         <FlagsFilterBar
           value={filter}
           onChange={setFilter}
-          showAssignee={tab !== 'assigned'}
+          showAssignee={tabQuery(tab).apiTab !== 'assigned'}
         />
       )}
 

@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   tableProps: null as Record<string, unknown> | null,
 }))
 
+vi.mock('@/components/flags/ai-request-ui', () => ({ AI_REQUEST_UI: true }))
 vi.mock('@/components/tasks/tasks-page-settings', () => ({
   useTasksPageSettings: () => ({
     ready: m.ready,
@@ -64,6 +65,10 @@ function list(over: Partial<TaskList> = {}): TaskList {
     searchPending: false,
     unreadIds: new Set(),
     unreadCount: 0,
+    waitingCount: 0,
+    todoCount: 0,
+    withAiCount: 0,
+    assignedDots: { waiting: false, todo: false, with_ai: false },
     buckets: {
       assigned: false,
       raised: false,
@@ -82,7 +87,7 @@ describe('TasksPage', () => {
   beforeEach(() => {
     localStorage.clear()
     m.ready = true
-    m.settings = { v: 1, tab: 'assigned', sorting: [], columnSizing: {} }
+    m.settings = { v: 1, tab: 'waiting', sorting: [], columnSizing: {} }
     m.update = vi.fn()
     m.list = list()
     m.listTab = null
@@ -98,7 +103,7 @@ describe('TasksPage', () => {
     expect(m.listTab).toBeNull()
   })
 
-  it('opens on the saved tab, Assigned to me by default', () => {
+  it('opens on the saved tab, Waiting on me by default', () => {
     const first = render(<TasksPage />)
     expect(screen.getByRole('heading', { name: 'Tasks' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Guide/ })).toHaveAttribute(
@@ -106,11 +111,11 @@ describe('TasksPage', () => {
       '/guides/flags-system-guide.html'
     )
     expect(screen.getByRole('button', { name: /New task/ })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Assigned to me' })).toHaveAttribute(
+    expect(screen.getByRole('tab', { name: 'Waiting on me' })).toHaveAttribute(
       'aria-selected',
       'true'
     )
-    expect(m.listTab).toBe('assigned')
+    expect(m.listTab).toBe('waiting')
     expect(screen.getByTestId('filter-bar')).toHaveAttribute(
       'data-assignee',
       'false'
@@ -164,9 +169,100 @@ describe('TasksPage', () => {
     expect(screen.getByRole('tab', { name: /Unread/ })).toHaveTextContent('1')
   })
 
+  it('Waiting on me shows its count only above zero', () => {
+    const none = render(<TasksPage />)
+    expect(
+      screen.getByRole('tab', { name: 'Waiting on me' })
+    ).toHaveTextContent(/^Waiting on me$/)
+    none.unmount()
+
+    m.list = list({ waitingCount: 3 })
+    render(<TasksPage />)
+    expect(
+      screen.getByRole('tab', { name: /Waiting on me/ })
+    ).toHaveTextContent(/^Waiting on me3$/)
+  })
+
+  it('To do and With my AI show their counts only above zero', () => {
+    const none = render(<TasksPage />)
+    for (const name of ['To do', 'With my AI'])
+      expect(screen.getByRole('tab', { name }).textContent).toBe(name)
+    none.unmount()
+
+    m.list = list({ todoCount: 5, withAiCount: 2 })
+    render(<TasksPage />)
+    expect(screen.getByRole('tab', { name: /To do/ }).textContent).toBe(
+      'To do5'
+    )
+    expect(screen.getByRole('tab', { name: /With my AI/ }).textContent).toBe(
+      'With my AI2'
+    )
+  })
+
+  it('each unread dot sits on its own tab, beside the Waiting on me count', () => {
+    const dotted = () =>
+      screen
+        .getAllByRole('tab')
+        .filter(t => t.querySelector('[aria-hidden]'))
+        .map(t => t.textContent)
+
+    // The shared `assigned` bucket is on, but only assignedDots places a dot.
+    m.list = list({
+      waitingCount: 1,
+      assignedDots: { waiting: true, todo: false, with_ai: false },
+      buckets: {
+        assigned: true,
+        raised: false,
+        watching: false,
+        allOpen: false,
+      },
+    })
+    const handBack = render(<TasksPage />)
+    expect(dotted()).toEqual(['Waiting on me1'])
+    handBack.unmount()
+
+    m.list = list({
+      assignedDots: { waiting: false, todo: true, with_ai: true },
+      buckets: {
+        assigned: true,
+        raised: true,
+        watching: true,
+        allOpen: true,
+      },
+    })
+    render(<TasksPage />)
+    expect(dotted()).toEqual([
+      'To do',
+      'With my AI',
+      'Raised by me',
+      'Watching',
+      'All open',
+    ])
+  })
+
+  it('hides the assignee filter on every tab that lists only my tasks', () => {
+    for (const [tab, shown] of [
+      ['waiting', 'false'],
+      ['todo', 'false'],
+      ['with_ai', 'false'],
+      ['my_groups', 'true'],
+    ] as const) {
+      setTab(tab)
+      const view = render(<TasksPage />)
+      expect(screen.getByTestId('filter-bar')).toHaveAttribute(
+        'data-assignee',
+        shown
+      )
+      view.unmount()
+    }
+  })
+
   it('empty and filtered-out states use the agreed copy', async () => {
     const empty: [TasksTab, string][] = [
-      ['assigned', 'Nothing assigned to you.'],
+      ['waiting', 'Nothing is waiting on you.'],
+      ['todo', 'Nothing to do right now.'],
+      ['with_ai', 'Nothing is with your AI.'],
+      ['my_groups', 'No open group tasks.'],
       ['raised', "You haven't raised any open tasks."],
       ['watching', "You're not watching any tasks."],
       ['all_open', 'No open tasks.'],
@@ -182,7 +278,7 @@ describe('TasksPage', () => {
       view.unmount()
     }
 
-    setTab('assigned')
+    setTab('waiting')
     m.list = list({ total: 3, visibleFlags: [] })
     const filtered = render(<TasksPage />)
     expect(

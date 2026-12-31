@@ -9,6 +9,7 @@ import {
   WATCHABLE_ENTITY_TYPES,
 } from '@/components/flags/flag-entity'
 import { flagTypeDef } from '@/components/flags/flag-catalog'
+import { OPEN_STATUS_SET, statusLabel } from '@/components/flags/flag-status'
 import { useFlagTypesMap } from '@/services/flag-types'
 import { formatDateTime } from '@/components/flags/flag-format'
 import { RaiseFlagButton } from '@/components/flags/RaiseFlagButton'
@@ -25,12 +26,9 @@ import type { FlagResponse } from '@/lib/flags-api'
  *   Click: exactly one open flag → open its thread; more than one → open the
  *   flyout filtered to this entity.
  *
- * Open = `open` | `in_progress` | `blocked` (the states that still want
- * attention). The `sample` button passes `includeDescendants` so it aggregates
- * its vials.
+ * Open = `OPEN_STATUSES` (the states that still want attention). The `sample`
+ * button passes `includeDescendants` so it aggregates its vials.
  */
-
-const OPEN_STATES = new Set(['open', 'in_progress', 'blocked'])
 
 // Dominant-severity order for the pill color when several types are open
 // (blocker is the loudest). Distinct from the catalog's display order.
@@ -45,18 +43,6 @@ const SEVERITY_ORDER: string[] = [
 function severityRank(type: string): number {
   const i = SEVERITY_ORDER.indexOf(type)
   return i === -1 ? SEVERITY_ORDER.length : i
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  open: 'Open',
-  in_progress: 'In progress',
-  blocked: 'Blocked',
-  resolved: 'Resolved',
-  closed: 'Closed',
-}
-
-function statusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? status
 }
 
 /** The most recently updated flag — drives the "status · last update" subline.
@@ -102,9 +88,9 @@ export function EntityFlagButton({
     includePast: true,
   })
   const typesMap = useFlagTypesMap()
-  const open = (data ?? []).filter(f => OPEN_STATES.has(f.status))
+  const open = (data ?? []).filter(f => OPEN_STATUS_SET.has(f.status))
   // Resolved / closed flags: invisible before, so an item with only past flags looked never-flagged.
-  const past = (data ?? []).filter(f => !OPEN_STATES.has(f.status))
+  const past = (data ?? []).filter(f => !OPEN_STATUS_SET.has(f.status))
   const lastPast = latestFlag(past)
   const pastLabel = lastPast
     ? `${past.length} past flag${past.length === 1 ? '' : 's'} · latest ${statusLabel(lastPast.status)} ${formatDateTime(lastPast.updated_at)}. View history.`

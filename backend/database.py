@@ -1276,7 +1276,7 @@ def _run_migrations():
             type         TEXT NOT NULL,
             status       TEXT NOT NULL DEFAULT 'open'
                          CONSTRAINT flag_flags_status_check
-                         CHECK (status IN ('open','in_progress','resolved','closed')),
+                         CHECK (status IN ('open','in_progress','blocked','review','resolved','closed')),
             title        TEXT NOT NULL,
             created_by   INTEGER NOT NULL,
             assignee_id  INTEGER,
@@ -1400,17 +1400,18 @@ def _run_migrations():
         SELECT 'workflow_stranded', 'Workflow Stranded', '#f59e0b', 'issue', FALSE, TRUE, 8, '[]'::jsonb, TRUE
         WHERE NOT EXISTS (SELECT 1 FROM flag_types WHERE slug='workflow_stranded')
         """,
-        # Extend the NAMED status CHECK to admit 'blocked' (Plan 5). A dedicated
-        # DROP+ADD statement — NOT an edit to the IF-NOT-EXISTS flag_flags create
-        # (which never re-runs once the table exists). Postgres-only; on the
-        # SQLite test path this statement fails and is swallowed per-statement
-        # (the CHECK doesn't exist there anyway). Without this, writing 'blocked'
-        # would 500 against the live Postgres constraint.
+        # Extend the NAMED status CHECK to admit 'blocked' (Plan 5) and 'review'
+        # (task workspace). A dedicated DROP+ADD statement, NOT an edit to the
+        # IF-NOT-EXISTS flag_flags create (which never re-runs once the table
+        # exists): Postgres rejects a new status until the named CHECK is
+        # replaced. Keep exactly one such statement, or each boot would narrow
+        # the CHECK before widening it. Postgres-only. SQLite tests never
+        # exercise it; test_postgres_check_admits_review pins the text.
         """
         ALTER TABLE flag_flags
             DROP CONSTRAINT IF EXISTS flag_flags_status_check,
             ADD CONSTRAINT flag_flags_status_check
-                CHECK (status IN ('open','in_progress','blocked','resolved','closed'))
+                CHECK (status IN ('open','in_progress','blocked','review','resolved','closed'))
         """,
         # Flag activity feed: keyset scan on (created_at, id) newest-first
         "CREATE INDEX IF NOT EXISTS ix_flag_events_created_at_id ON flag_events (created_at DESC, id DESC)",
@@ -1424,6 +1425,18 @@ def _run_migrations():
         "ALTER TABLE flag_flags ALTER COLUMN entity_id DROP NOT NULL",
         "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS due_at TIMESTAMP",
         "CREATE INDEX IF NOT EXISTS ix_flag_flags_due ON flag_flags (due_at)",
+        # Task visibility, AI request and actor-channel columns.
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'team'",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS group_id INTEGER",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS ai_requested_at TIMESTAMP",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS ai_requested_by INTEGER",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS needs_from_you TEXT",
+        "ALTER TABLE flag_flags ADD COLUMN IF NOT EXISTS ai_last_at TIMESTAMP",
+        "ALTER TABLE flag_events ADD COLUMN IF NOT EXISTS via TEXT",
+        "ALTER TABLE flag_events ADD COLUMN IF NOT EXISTS via_connection_id INTEGER",
+        "ALTER TABLE flag_comments ADD COLUMN IF NOT EXISTS via TEXT",
+        "ALTER TABLE flag_comments ADD COLUMN IF NOT EXISTS via_connection_id INTEGER",
+        "CREATE INDEX IF NOT EXISTS ix_flag_flags_group ON flag_flags (group_id)",
         # Entity reference links: navigational 'related items' (NOT rollup anchors).
         """
         CREATE TABLE IF NOT EXISTS flag_entity_links (

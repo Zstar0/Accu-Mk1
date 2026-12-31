@@ -11,9 +11,10 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import and_, event, or_, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
-from flags import catalog, permissions, seams, types_service
+from flags import catalog, permissions, seams, types_service, visibility
 from flags.errors import BadRequestError, NotFoundError, PermissionDeniedError
 from flags.models import (
     FlagAttachment, FlagComment, FlagCommentReaction, FlagEntityLink, FlagEvent,
@@ -24,6 +25,8 @@ log = logging.getLogger(__name__)
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 _ATTACHMENT_TOKEN = re.compile(r"\{attachment:(\d+)\}")
+_AGENT_ASKS_AI = "agents cannot ask for AI work"
+_AI_NEEDS_A_PERSON = "an AI request needs a person as assignee"
 
 
 @event.listens_for(Session, "after_flush_postexec")
@@ -98,7 +101,40 @@ def _flag_summary(flag) -> dict:
         "id": flag.id, "title": flag.title, "type": flag.type, "kind": flag.kind,
         "status": flag.status, "entity_type": flag.entity_type, "entity_id": flag.entity_id,
         "assignee_id": flag.assignee_id, "created_by": flag.created_by,
+        "needs_from_you": flag.needs_from_you, "visibility": flag.visibility,
+        "group_id": flag.group_id,
     }
+
+
+def _audience(db, flag) -> Optional[dict]:
+    """Live-event audience. Both the task's own level and its anchor must allow a reader,
+    as in get_visible_flag, so a limited task carries a limited anchor's audience as "and"."""
+    own = visibility.audience(db, flag)
+    anchor = seams.resolve_audience(db, flag.entity_type, flag.entity_id)
+    if own is None:
+        return anchor
+    return own if anchor is None else {**own, "and": anchor}
+
+
+def _refresh_level(db, flag) -> None:
+    """Read the task's level again under its row lock, so an event's audience is the level
+    in force when this writer commits: a level change waits for this writer, and this writer
+    for a level change. Without it a comment written while the task goes private would be
+    sent to everyone. Only the two level columns are read, so this writer's other unflushed
+    changes stay. Skipped when this writer is the one changing the level: it holds the lock
+    already, and a re-read would undo the change. SQLite ignores the lock.
+
+    The lock is FOR NO KEY UPDATE, never FOR UPDATE. A writer that has already inserted a
+    comment, attachment or link holds a key-share lock on the task through the foreign
+    key; two such writers each asking for FOR UPDATE wait on each other and Postgres
+    kills one. The weaker lock passes key-share locks and still waits for, and blocks, a
+    level change, which takes FOR UPDATE."""
+    state = sa_inspect(flag)
+    if (state.attrs.visibility.history.has_changes()
+            or state.attrs.group_id.history.has_changes()):
+        return
+    db.refresh(flag, attribute_names=("visibility", "group_id"),
+               with_for_update={"key_share": True})
 
 
 def _audit(db, flag, actor_id, event_type, *, from_value=None, to_value=None, details=None):
@@ -107,6 +143,10 @@ def _audit(db, flag, actor_id, event_type, *, from_value=None, to_value=None, de
     Accepts a FlagFlag object (preferred — enables the summary) so the emitted
     event can carry a post-mutation snapshot. Pass the object, not the id.
     """
+    # Before db.add(row): both can flush, and a row flushed before it is staged
+    # never gets its event_id stamped on the commit=False path.
+    _refresh_level(db, flag)
+    audience = _audience(db, flag)
     row = FlagEvent(flag_id=flag.id, actor_id=actor_id, event_type=event_type,
                     from_value=from_value, to_value=to_value, details=details)
     db.add(row)
@@ -116,7 +156,7 @@ def _audit(db, flag, actor_id, event_type, *, from_value=None, to_value=None, de
         "from_value": from_value, "to_value": to_value, "details": details or {},
         "event_id": None,                 # filled in post-commit from row.id
         "flag": _flag_summary(flag),
-        "audience": seams.resolve_audience(db, flag.entity_type, flag.entity_id),
+        "audience": audience,
     }))
 
 
@@ -174,9 +214,35 @@ def _commit_and_emit(db, *, commit: bool = True):
     emit_pending_events(db)
 
 
+def _check_level(db: Session, user, level: str, group_id: Optional[int], entity_type,
+                 link_types=()) -> None:
+    """May this user put a task with this anchor and these entity links at this level?
+    Raises if not. Links only matter for the RESTRICTED levels."""
+    if level not in visibility.LEVELS:
+        raise BadRequestError(f"unknown visibility {level!r}")
+    if level != "team" and getattr(user, "role", None) == "agent":
+        raise BadRequestError("agents create Lab team tasks only")
+    if level != "group" and group_id is not None:
+        raise BadRequestError("group_id needs visibility 'group'")
+    if level != "team" and not visibility.is_lab_free(db, entity_type):
+        raise BadRequestError(visibility.LAB_TIE_REFUSED if level in visibility.RESTRICTED
+                              else visibility.LAB_ANCHOR_TEAM_ONLY)
+    if level in visibility.RESTRICTED and not all(
+            visibility.is_lab_free(db, t) for t in link_types):
+        raise BadRequestError(visibility.LAB_TIE_REFUSED)
+    if level == "group":
+        if group_id is None:
+            raise BadRequestError("visibility 'group' needs a group_id")
+        if group_id not in seams.resolve_membership(db, user)[0]:
+            raise PermissionDeniedError("not a member of that group")
+
+
 def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
                 assignee_id=None, first_comment=None, due_at=None,
-                event_details=None, commit: bool = True) -> FlagFlag:
+                event_details=None, commit: bool = True,
+                visibility: str = "team", group_id: Optional[int] = None,
+                ai_requested: bool = False) -> FlagFlag:
+    """`ai_requested` turns "AI do it" on; with no assignee the creator becomes it."""
     # A NULL anchor = a general task (spec §5). entity_id without an entity_type
     # is malformed. A present entity_type is either a registered code entity
     # (sample/worksheet — carries an entity_id) or a virtual item kind
@@ -195,6 +261,14 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
         raise BadRequestError(f"unknown flag type {type!r}")
     if not permissions.can(user, "create", None):
         raise PermissionDeniedError("not allowed to create flags")
+    _check_level(db, user, visibility, group_id, entity_type)
+    if ai_requested and getattr(user, "role", None) == "agent":
+        raise BadRequestError(_AGENT_ASKS_AI)
+    actor_id = getattr(user, "id", None)
+    if ai_requested and assignee_id is None:
+        assignee_id = actor_id  # before the target guard below
+    if ai_requested and _is_agent(db, assignee_id):
+        raise BadRequestError(_AI_NEEDS_A_PERSON)
     # can_flag only applies to registered code entities; a virtual kind has no
     # seam (and no entity_id) to authorize against.
     if entity_type is not None and not is_virtual_kind:
@@ -215,12 +289,13 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
         raise BadRequestError(
             f"flag type {type!r} is not allowed for {entity_type or 'general tasks'}")
 
-    actor_id = getattr(user, "id", None)
     flag = FlagFlag(entity_type=entity_type,
                     entity_id=str(entity_id) if entity_id is not None else None,
                     kind=types_service.kind_for_type(db, type), type=type, status="open",
                     title=title, created_by=actor_id, assignee_id=assignee_id,
-                    due_at=due_at)
+                    due_at=due_at, visibility=visibility, group_id=group_id,
+                    ai_requested_at=datetime.utcnow() if ai_requested else None,
+                    ai_requested_by=actor_id if ai_requested else None)
     db.add(flag)
     db.flush()  # populate flag.id
 
@@ -235,6 +310,8 @@ def create_flag(db: Session, *, user, entity_type, entity_id, type, title,
     if assignee_id is not None:
         db.add(FlagParticipant(flag_id=flag.id, user_id=assignee_id, role="watcher", added_by=actor_id))
         _audit(db, flag, actor_id, "assigned", to_value=str(assignee_id))
+    if ai_requested:
+        _audit(db, flag, actor_id, "ai_requested")
     if first_comment:
         db.add(FlagComment(flag_id=flag.id, author_id=actor_id, body=first_comment))
         _audit(db, flag, actor_id, "commented")
@@ -250,19 +327,52 @@ def get_flag(db: Session, flag_id: int) -> FlagFlag:
     return flag
 
 
-def get_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
-    """The point-read gate (spec §6.3). Same NotFoundError text as a missing flag, so a
-    caller cannot tell "hidden" from "absent". Unanchored flags are visible to all staff."""
-    flag = get_flag(db, flag_id)
-    if flag.entity_type is not None and not seams.can_view_entity(
-            db, user, flag.entity_type, flag.entity_id):
+def _lock_flag_stmt(flag_id: int):
+    return select(FlagFlag).where(FlagFlag.id == flag_id).with_for_update()
+
+
+def _lock_flag(db: Session, flag_id: int) -> FlagFlag:
+    """Row-lock a flag until commit and reload its committed state. SQLite ignores the lock."""
+    flag = db.execute(_lock_flag_stmt(flag_id).execution_options(populate_existing=True)
+                      ).scalar_one_or_none()
+    if flag is None:
         raise NotFoundError(f"flag {flag_id} not found")
     return flag
 
 
+def get_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
+    """The point-read gate (spec §6.3). Same NotFoundError text as a missing flag, so a
+    caller cannot tell "hidden" from "absent". The anchor and the task's own level must
+    both allow it."""
+    flag = get_flag(db, flag_id)
+    if flag.entity_type is not None and not seams.can_view_entity(
+            db, user, flag.entity_type, flag.entity_id):
+        raise NotFoundError(f"flag {flag_id} not found")
+    if not visibility.can_see(db, user, flag):
+        raise NotFoundError(f"flag {flag_id} not found")
+    return flag
+
+
+def _lock_visible_flag(db: Session, user, flag_id: int) -> FlagFlag:
+    """For a level change, a new entity link or a new person on the task: two at once could
+    leave a private task with a lab link, or with someone nobody entitled chose. Gates before
+    the lock, so a hidden task answers not found without waiting, and again after it,
+    because the task may have been narrowed during the wait. Check permissions and
+    levels on the returned flag."""
+    get_visible_flag(db, user, flag_id)
+    _lock_flag(db, flag_id)
+    return get_visible_flag(db, user, flag_id)
+
+
+def _in_flag_group(db: Session, user, flag: FlagFlag) -> bool:
+    return (flag.visibility == "group"
+            and flag.group_id in seams.resolve_membership(db, user)[0])
+
+
 def _require_target_can_view(db: Session, entity_type, entity_id, target_user_id, what: str) -> None:
-    """Target guard (spec §6.3): never pull a user into a flag they cannot see. Unanchored
-    flags and legacy anchors have no visibility scope, so they take any user."""
+    """Target guard (spec §6.3): never pull a user into a flag whose anchor they cannot see.
+    Checks the anchor only: no anchor, or a legacy one, takes any user. The task's own
+    level is checked by the callers through permissions.can_share."""
     if entity_type is None or target_user_id is None:
         return
     if not seams.is_view_scoped(entity_type):
@@ -270,6 +380,18 @@ def _require_target_can_view(db: Session, entity_type, entity_id, target_user_id
     target = seams.load_user(db, target_user_id)
     if target is None or not seams.can_view_entity(db, target, entity_type, str(entity_id)):
         raise BadRequestError(f"user {target_user_id} cannot see this flag; {what} refused")
+
+
+def _is_agent(db: Session, user_id) -> bool:
+    return getattr(seams.load_user(db, user_id), "role", None) == "agent"
+
+
+def _can_already_see(db: Session, user_id: int, flag: FlagFlag) -> bool:
+    """get_visible_flag's rule for another user: the task's level and its anchor."""
+    target = seams.load_user(db, user_id)
+    return (target is not None and visibility.can_see(db, target, flag)
+            and (flag.entity_type is None
+                 or seams.can_view_entity(db, target, flag.entity_type, flag.entity_id)))
 
 
 def _valid_user_ids(db: Session, ids) -> list[int]:
@@ -282,19 +404,15 @@ def _valid_user_ids(db: Session, ids) -> list[int]:
     return [i for i in uniq if i in present]
 
 
-def _relevant_flag_ids(user_id: int):
-    """Flags the user is the assignee/creator/participant of (a Select of ids)."""
-    return select(FlagFlag.id).where(or_(
-        FlagFlag.assignee_id == user_id,
-        FlagFlag.created_by == user_id,
-        FlagFlag.id.in_(select(FlagParticipant.flag_id)
-                        .where(FlagParticipant.user_id == user_id)),
-    ))
+_relevant_flag_ids = visibility.member_flag_ids
+_LEVELS = visibility.LEVELS  # for functions whose `visibility` parameter hides the module
 
 
 def list_flags(db: Session, *, user_id: int, tab: str, status: Optional[str] = None,
                entity_type: Optional[str] = None, entity_id: Optional[str] = None,
-               include_descendants: bool = False, user=None) -> list[FlagFlag]:
+               include_descendants: bool = False, user=None,
+               assignee_id: Optional[int] = None, ai_requested: Optional[bool] = None,
+               visibility: Optional[str] = None, group_id: Optional[int] = None) -> list[FlagFlag]:
     stmt = select(FlagFlag).where(seams.visibility_clause(db, user)).order_by(FlagFlag.updated_at.desc())
     open_states = catalog.OPEN_STATES
     if tab == "assigned":
@@ -313,6 +431,18 @@ def list_flags(db: Session, *, user_id: int, tab: str, status: Optional[str] = N
             raise BadRequestError("tab 'all' needs entity_type and entity_id")
     else:
         raise BadRequestError(f"unknown tab {tab!r}")
+    # These only narrow the list: the visibility clause above still applies.
+    if assignee_id is not None:
+        stmt = stmt.where(FlagFlag.assignee_id == assignee_id)
+    if ai_requested is not None:
+        stmt = stmt.where(FlagFlag.ai_requested_at.is_not(None) if ai_requested
+                          else FlagFlag.ai_requested_at.is_(None))
+    if visibility is not None:
+        if visibility not in _LEVELS:
+            raise BadRequestError(f"unknown visibility {visibility!r}")
+        stmt = stmt.where(FlagFlag.visibility == visibility)
+    if group_id is not None:
+        stmt = stmt.where(FlagFlag.group_id == group_id)
     if status:
         stmt = stmt.where(FlagFlag.status == status)
     if entity_type and entity_id:
@@ -562,14 +692,23 @@ def summary(db: Session, *, user_id: int, user=None) -> dict:
 
 
 def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
-                event_details=None) -> FlagComment:
-    flag = get_visible_flag(db, user, flag_id)
+                event_details=None, commit: bool = True) -> FlagComment:
+    """A mention notifies the user and adds them as a watcher. On a private or group task
+    it only notifies: a watcher row would outlast their group membership. There, whoever
+    cannot already see the task is left out and listed on the returned comment as
+    `dropped_mentions` (not stored)."""
+    # Only a mention can bring someone in, so only a mention needs the lock.
+    flag = (_lock_visible_flag if mention_ids else get_visible_flag)(db, user, flag_id)
     if not permissions.can(user, "comment", flag):
         raise PermissionDeniedError("not allowed to comment")
     if not body or not body.strip():
         raise BadRequestError("comment body required")
     actor_id = getattr(user, "id", None)
     valid = _valid_user_ids(db, mention_ids or [])
+    dropped: list[int] = []
+    if flag.visibility not in visibility.OPEN_LEVELS:
+        dropped = [uid for uid in valid if not _can_already_see(db, uid, flag)]
+        valid = [uid for uid in valid if uid not in dropped]
     for uid in valid:
         _require_target_can_view(db, flag.entity_type, flag.entity_id, uid, "mention")
     c = FlagComment(flag_id=flag.id, author_id=actor_id, body=body.strip(),
@@ -577,9 +716,9 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
     db.add(c)
     db.flush()  # populate c.id for attachment linkage
     _link_attachments(db, flag.id, c.id, c.body)
-    # A mention loops the user in: add as a watcher (silent — no watcher_added
-    # event; dedup against existing participants).
-    for uid in valid:
+    # A mention loops the user in: add as a watcher (silent, no watcher_added
+    # event; dedup against existing participants). Never on a private or group task.
+    for uid in (valid if flag.visibility in visibility.OPEN_LEVELS else []):
         exists = db.execute(select(FlagParticipant).where(
             FlagParticipant.flag_id == flag.id,
             FlagParticipant.user_id == uid)).scalar_one_or_none()
@@ -595,14 +734,27 @@ def add_comment(db: Session, *, user, flag_id, body, mention_ids=None,
     if event_details:
         details.update(event_details)
     _audit(db, flag, actor_id, "commented", details=details)
-    _commit_and_emit(db)
+    _commit_and_emit(db, commit=commit)
     db.refresh(c)
+    c.dropped_mentions = dropped
     return c
 
 
-def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
-    flag = get_visible_flag(db, user, flag_id)
-    if not permissions.can(user, "assign", flag):
+def _clear_ai_request(db: Session, flag: FlagFlag, actor_id) -> None:
+    """Turn "AI do it" off, without committing. Does nothing when it is already off."""
+    if flag.ai_requested_at is None:
+        return
+    flag.ai_requested_at = None
+    flag.ai_requested_by = None
+    _audit(db, flag, actor_id, "ai_request_cleared")
+
+
+def _set_assignee(db: Session, user, flag: FlagFlag, assignee_id) -> None:
+    """Check and write an assignee change, without committing. Pass a flag from
+    _lock_visible_flag. Raises before it writes anything. Unassigning, or assigning an
+    agent, also ends an AI request, which has no person's AI to work it then; a new
+    person's AI takes it over."""
+    if not permissions.can_assign(user, flag, in_flag_group=_in_flag_group(db, user, flag)):
         raise PermissionDeniedError("not allowed to assign")
     _require_target_can_view(db, flag.entity_type, flag.entity_id, assignee_id, "assignment")
     actor_id = getattr(user, "id", None)
@@ -619,15 +771,23 @@ def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
     _audit(db, flag, actor_id, "assigned" if assignee_id is not None else "unassigned",
            from_value=str(prev) if prev is not None else None,
            to_value=str(assignee_id) if assignee_id is not None else None)
+    if assignee_id is None or (flag.ai_requested_at is not None and _is_agent(db, assignee_id)):
+        _clear_ai_request(db, flag, actor_id)
+
+
+def assign(db: Session, *, user, flag_id, assignee_id) -> FlagFlag:
+    flag = _lock_visible_flag(db, user, flag_id)
+    _set_assignee(db, user, flag, assignee_id)
     _commit_and_emit(db)
     db.refresh(flag)
     return flag
 
 
 def add_watcher(db: Session, *, user, flag_id, user_id) -> FlagParticipant:
-    flag = get_visible_flag(db, user, flag_id)
-    if not permissions.can(user, "watch", flag):
-        raise PermissionDeniedError("not allowed to watch")
+    flag = _lock_visible_flag(db, user, flag_id)
+    if not (permissions.can(user, "watch", flag) and permissions.can_share(
+            user, flag, in_flag_group=_in_flag_group(db, user, flag))):
+        raise PermissionDeniedError("not allowed to add a watcher")
     _require_target_can_view(db, flag.entity_type, flag.entity_id, user_id, "watching")
     existing = db.execute(
         select(FlagParticipant).where(FlagParticipant.flag_id == flag.id,
@@ -645,9 +805,15 @@ def add_watcher(db: Session, *, user, flag_id, user_id) -> FlagParticipant:
 
 
 def remove_watcher(db: Session, *, user, flag_id, user_id) -> None:
-    flag = get_visible_flag(db, user, flag_id)
+    """On a private or group task a watcher row is that person's access, so taking someone
+    else off follows the rule for bringing them in. Anyone may take themselves off."""
+    flag = _lock_visible_flag(db, user, flag_id)
     if not permissions.can(user, "watch", flag):
         raise PermissionDeniedError("not allowed")
+    if (flag.visibility not in visibility.OPEN_LEVELS
+            and user_id != getattr(user, "id", None)
+            and not permissions.can_share(user, flag, in_flag_group=_in_flag_group(db, user, flag))):
+        raise PermissionDeniedError("not allowed to remove a watcher")
     row = db.execute(
         select(FlagParticipant).where(FlagParticipant.flag_id == flag.id,
                                       FlagParticipant.user_id == user_id)
@@ -761,7 +927,7 @@ def _emit_reaction(db: Session, comment: FlagComment, actor_id, emoji: str, acti
         "comment_id": comment.id, "emoji": emoji, "action": action,
         "actor_id": actor_id, "from_value": None, "to_value": None,
         "details": {}, "event_id": None, "flag": _flag_summary(flag),
-        "audience": seams.resolve_audience(db, flag.entity_type, flag.entity_id),
+        "audience": _audience(db, flag),
     })
 
 
@@ -820,11 +986,13 @@ def _link_attachments(db: Session, flag_id: int, comment_id: int, body: str) -> 
 
 # --- entity reference links (Phase 2 slice 2) ---------------------------
 def add_entity_link(db: Session, *, user, flag_id: int, entity_type: str,
-                    entity_id: str) -> FlagEntityLink:
+                    entity_id: str, commit: bool = True) -> FlagEntityLink:
     """Attach a navigational 'related item' to a flag. NOT a rollup anchor."""
-    flag = get_visible_flag(db, user, flag_id)
+    flag = _lock_visible_flag(db, user, flag_id)
     if not seams.is_registered(entity_type):
         raise BadRequestError(f"unknown entity_type {entity_type!r}")
+    if flag.visibility not in visibility.OPEN_LEVELS and not visibility.is_lab_free(db, entity_type):
+        raise BadRequestError(visibility.LAB_TIE_REFUSED)
     if not seams.can_view_entity(db, user, entity_type, str(entity_id)):
         raise NotFoundError(f"{entity_type} {entity_id!r} not found")
     dup = db.execute(select(FlagEntityLink).where(
@@ -839,7 +1007,7 @@ def add_entity_link(db: Session, *, user, flag_id: int, entity_type: str,
     db.add(link)
     _audit(db, flag, getattr(user, "id", None), "entity_link_added",
            to_value=f"{entity_type}:{entity_id}")
-    _commit_and_emit(db)
+    _commit_and_emit(db, commit=commit)
     db.refresh(link)
     return link
 
@@ -881,8 +1049,8 @@ def add_flag_link(db: Session, *, user, flag_id: int, other_id: int) -> FlagLink
     link = FlagLink(flag_id=lo, linked_flag_id=hi, added_by=getattr(user, "id", None))
     db.add(link)
     actor = getattr(user, "id", None)
-    _audit(db, flag, actor, "flag_link_added", to_value=str(other_id))
-    _audit(db, other, actor, "flag_link_added", to_value=str(flag_id))
+    for one, two in sorted(((flag, other), (other, flag)), key=lambda pair: pair[0].id):
+        _audit(db, one, actor, "flag_link_added", to_value=str(two.id))  # id order: see _refresh_level
     _commit_and_emit(db)
     db.refresh(link)
     return link
@@ -900,8 +1068,8 @@ def remove_flag_link(db: Session, *, user, flag_id: int, link_id: int) -> None:
         raise NotFoundError(f"link {link_id} not found on flag {flag_id}")
     db.delete(link)
     actor = getattr(user, "id", None)
-    _audit(db, flag, actor, "flag_link_removed", from_value=str(other_id))
-    _audit(db, other, actor, "flag_link_removed", from_value=str(flag_id))
+    for one, two in sorted(((flag, other), (other, flag)), key=lambda pair: pair[0].id):
+        _audit(db, one, actor, "flag_link_removed", from_value=str(two.id))  # id order: see _refresh_level
     _commit_and_emit(db)
 
 
@@ -911,7 +1079,8 @@ def list_flag_links(db: Session, flag_id: int) -> list[FlagLink]:
         .order_by(FlagLink.created_at.asc())).scalars().all())
 
 
-def change_status(db: Session, *, user, flag_id, to_status, commit: bool = True) -> FlagFlag:
+def change_status(db: Session, *, user, flag_id, to_status, commit: bool = True,
+                  event_details=None) -> FlagFlag:
     from flags.errors import ConflictError
     flag = get_visible_flag(db, user, flag_id)
     if not permissions.can(user, "change_status", flag):
@@ -928,8 +1097,73 @@ def change_status(db: Session, *, user, flag_id, to_status, commit: bool = True)
     elif to_status in catalog.OPEN_STATES:
         flag.resolved_at = None
         flag.resolved_by = None
-    _audit(db, flag, actor_id, "status_changed", from_value=from_status, to_value=to_status)
+    # Before _audit: it snapshots the flag into the event.
+    if from_status == "review" and to_status != "review":
+        flag.needs_from_you = None
+    _audit(db, flag, actor_id, "status_changed", from_value=from_status, to_value=to_status,
+           details=event_details)
+    if to_status not in catalog.OPEN_STATES:
+        _clear_ai_request(db, flag, actor_id)  # finished: nothing left for an AI to do
     _commit_and_emit(db, commit=commit)
+    db.refresh(flag)
+    return flag
+
+
+def handback(db: Session, *, user, flag_id: int, comment: str, needs_from_you: str,
+             document_code: Optional[str] = None) -> FlagFlag:
+    """Finish work on a task and give it to its person for review, with the one thing
+    needed from them. All of it lands in one commit, or none of it does."""
+    from flags.errors import ConflictError
+    flag = _lock_visible_flag(db, user, flag_id)
+    if not permissions.can(user, "change_status", flag):
+        raise PermissionDeniedError("not allowed to hand back this task")
+    if not catalog.is_legal_transition(flag.status, "review"):
+        raise ConflictError(f"illegal transition {flag.status} -> review")
+    needs = (needs_from_you or "").strip()
+    if not needs:
+        raise BadRequestError("needs_from_you required")
+    if not comment or not comment.strip():
+        raise BadRequestError("comment body required")
+    code = None
+    if document_code is not None:
+        code = document_code.strip()
+        if (not seams.can_view_entity(db, user, "document", code)
+                or seams.resolve_context(db, "document", code) is None):
+            raise NotFoundError(f"document {code!r} not found")
+    try:
+        add_comment(db, user=user, flag_id=flag_id, body=comment, commit=False,
+                    event_details={"handback": True})  # Slack skips it: the status change notifies
+        if code is not None and not any(
+                (link.entity_type, link.entity_id) == ("document", code)
+                for link in list_entity_links(db, flag_id)):
+            add_entity_link(db, user=user, flag_id=flag_id, entity_type="document",
+                            entity_id=code, commit=False)
+        # After the link: add_entity_link reloads the row, which drops unflushed changes.
+        flag.needs_from_you = needs
+        _clear_ai_request(db, flag, getattr(user, "id", None))
+        # The event keeps the ask after the task leaves review and the column is cleared.
+        return change_status(db, user=user, flag_id=flag_id, to_status="review",
+                             event_details={"needs_from_you": needs})
+    except Exception:
+        db.rollback()  # or the caller's next commit would save the first half
+        raise
+
+
+def retitle(db: Session, *, user, flag_id: int, title: str) -> FlagFlag:
+    """Rename a task; no-op if unchanged. Same permission as a status change."""
+    flag = _lock_visible_flag(db, user, flag_id)
+    if not permissions.can(user, "change_status", flag):
+        raise PermissionDeniedError("not allowed to rename this task")
+    title = (title or "").strip()
+    if not title:
+        raise BadRequestError("title required")
+    if flag.title == title:
+        return flag
+    old = flag.title
+    flag.title = title
+    flag.updated_at = datetime.utcnow()
+    _audit(db, flag, getattr(user, "id", None), "retitled", from_value=old, to_value=title)
+    _commit_and_emit(db)
     db.refresh(flag)
     return flag
 
@@ -954,3 +1188,64 @@ def set_due(db: Session, *, user, flag_id: int,
     _commit_and_emit(db)
     db.refresh(flag)
     return flag
+
+
+def set_ai_request(db: Session, *, user, flag_id: int, on: bool) -> FlagFlag:
+    """Turn "AI do it" on or off; no-op if unchanged. The task stays assigned to a person,
+    whose AI works it: turning it on for an unassigned task assigns it to the caller,
+    under the same rule as assign. Only a person may turn it on, and not on a task
+    assigned to an agent."""
+    from flags.errors import ConflictError
+    flag = _lock_visible_flag(db, user, flag_id)
+    if on and getattr(user, "role", None) == "agent":
+        raise PermissionDeniedError(_AGENT_ASKS_AI)
+    if not permissions.can(user, "change_status", flag):
+        raise PermissionDeniedError("not allowed to change the AI request")
+    if on and flag.status not in catalog.OPEN_STATES:
+        raise ConflictError(f"the task is {flag.status}")
+    if on and _is_agent(db, flag.assignee_id):
+        raise ConflictError(_AI_NEEDS_A_PERSON)
+    if (flag.ai_requested_at is not None) == on:
+        return flag
+    actor_id = getattr(user, "id", None)
+    now = datetime.utcnow()
+    if on:
+        if flag.assignee_id is None:
+            _set_assignee(db, user, flag, actor_id)
+        flag.ai_requested_at = now
+        flag.ai_requested_by = actor_id
+        _audit(db, flag, actor_id, "ai_requested")
+    else:
+        _clear_ai_request(db, flag, actor_id)
+    flag.updated_at = now
+    _commit_and_emit(db)
+    db.refresh(flag)
+    return flag
+
+
+def set_visibility(db: Session, *, user, flag_id: int, visibility: str,
+                   group_id: Optional[int] = None) -> FlagFlag:
+    """Change who can see a task; no-op if unchanged. The event goes to the NEW audience:
+    people who just lost the task get none and see it gone on their next load."""
+    flag = _lock_visible_flag(db, user, flag_id)
+    if not permissions.can_change_visibility(
+            user, flag, in_flag_group=_in_flag_group(db, user, flag), to_level=visibility,
+            to_group_id=group_id):
+        raise PermissionDeniedError("not allowed to change who can see this task")
+    if (flag.visibility, flag.group_id) == (visibility, group_id):
+        return flag
+    _check_level(db, user, visibility, group_id, flag.entity_type,
+                 link_types={link.entity_type for link in list_entity_links(db, flag.id)})
+    old = _level_value(flag)
+    flag.visibility = visibility
+    flag.group_id = group_id  # None unless the new level is group: _check_level saw to it
+    flag.updated_at = datetime.utcnow()
+    _audit(db, flag, getattr(user, "id", None), "visibility_changed",
+           from_value=old, to_value=_level_value(flag))
+    _commit_and_emit(db)
+    db.refresh(flag)
+    return flag
+
+
+def _level_value(flag: FlagFlag) -> str:
+    return f"group:{flag.group_id}" if flag.visibility == "group" else flag.visibility

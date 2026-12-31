@@ -21,10 +21,15 @@ import {
 } from '@/components/flags/flag-users'
 import { relativeTime, dueLabel } from '@/components/flags/flag-format'
 import {
-  STATUS_LABELS,
+  statusLabel,
   STATUS_DOT,
   OPEN_STATUSES,
 } from '@/components/flags/flag-status'
+import {
+  AiChip,
+  AskLine,
+  VisibilityIcon,
+} from '@/components/flags/flag-table-cells'
 import { FlagAvatar } from '@/components/flags/FlagAvatar'
 import type { FlagSearchMeta } from '@/components/flags/flag-search'
 
@@ -71,7 +76,7 @@ export function FlagCard({
       : nameForUser(users, flag.assignee_id)
 
   const status = flag.status as FlagStatus
-  const statusLabel = STATUS_LABELS[status] ?? flag.status
+  const statusText = statusLabel(flag.status)
   const statusColor = STATUS_DOT[status] ?? '#94a3b8'
 
   // Due-date treatment: overdue only "counts" while the flag is still open.
@@ -144,14 +149,14 @@ export function FlagCard({
           </span>
           <span
             className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium text-foreground/80"
-            title={`Status: ${statusLabel}`}
+            title={`Status: ${statusText}`}
           >
             <span
               className="h-1.5 w-1.5 rounded-full"
               style={{ backgroundColor: statusColor }}
               aria-hidden
             />
-            {statusLabel}
+            {statusText}
           </span>
           {due && (
             <span
@@ -172,9 +177,12 @@ export function FlagCard({
           )}
         </div>
 
-        <div className="truncate text-sm font-semibold text-foreground">
-          {flag.title}
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
+          <VisibilityIcon flag={flag} />
+          <span className="truncate">{flag.title}</span>
+          <AiChip flag={flag} />
         </div>
+        <AskLine flag={flag} />
 
         {search && (
           <div className="mt-0.5 truncate text-[11px] italic text-muted-foreground">

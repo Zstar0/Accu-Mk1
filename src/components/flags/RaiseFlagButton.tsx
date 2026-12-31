@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import {
   Popover,
@@ -16,12 +16,23 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { apiErrorMessage } from '@/lib/api'
+import type { FlagVisibility } from '@/lib/flags-api'
 import { notifications } from '@/lib/notifications'
 import { useCreateFlag } from '@/hooks/use-flags'
 import { useFlagTypes } from '@/services/flag-types'
 import { useItemKinds, BUILTIN_ITEM_KINDS } from '@/services/item-kinds'
 import { useFlagUsers, nameForUser } from '@/components/flags/flag-users'
 import { entityLabel } from '@/components/flags/flag-entity'
+import { AI_REQUEST_UI } from '@/components/flags/ai-request-ui'
+import { VisibilitySelect } from '@/components/flags/VisibilitySelect'
+import { useLabAnchored } from '@/components/flags/use-lab-anchored'
+
+const TEAM_LEVEL: { visibility: FlagVisibility; groupId: number | null } = {
+  visibility: 'team',
+  groupId: null,
+}
 
 /**
  * Raise-flag compose. Prop-driven so any entity surface can drop it in with a
@@ -80,6 +91,7 @@ export function RaiseFlagButton({
     !presetEntity && candidates != null && candidates.length > 0
 
   const [open, setOpen] = useState(false)
+  const [modal, setModal] = useState(false)
   const [type, setType] = useState<string>('blocker')
   const [title, setTitle] = useState('')
   const [assigneeId, setAssigneeId] = useState<number | null>(defaultAssigneeId)
@@ -98,6 +110,11 @@ export function RaiseFlagButton({
   )
   // Optional deadline as a native date string ('YYYY-MM-DD').
   const [due, setDue] = useState('')
+  const [level, setLevel] = useState(TEAM_LEVEL)
+  // `Group` is on screen but `level` still holds the previous choice.
+  const [pickingGroup, setPickingGroup] = useState(false)
+  const [aiRequested, setAiRequested] = useState(false)
+  const aiSwitchId = useId()
 
   // The chosen candidate (order scope), defaulting to the first.
   const selectedCandidate = hasCandidates
@@ -119,6 +136,9 @@ export function RaiseFlagButton({
     setCandidateId(candidates?.[0]?.entityId ?? '')
     setAnchor(presetEntity ? 'item' : 'kind:general_task')
     setDue('')
+    setLevel(TEAM_LEVEL)
+    setPickingGroup(false)
+    setAiRequested(false)
   }
 
   const resolvedEntityType: string | null = isKind
@@ -135,6 +155,13 @@ export function RaiseFlagButton({
       : selectedCandidate
         ? selectedCandidate.entityId
         : entityIdInput.trim()
+
+  // A lab item only takes the lab team, however the anchor came to be one.
+  const labAnchored = useLabAnchored(resolvedEntityType)
+  if (labAnchored && (level.visibility !== 'team' || pickingGroup)) {
+    setLevel(TEAM_LEVEL)
+    setPickingGroup(false)
+  }
 
   // Only types active AND allowed for this anchor, ordered by sort_order (the
   // backend returns them ordered). A kind slug joins the scoping vocabulary, so
@@ -158,6 +185,7 @@ export function RaiseFlagButton({
   const canSubmit =
     title.trim().length > 0 &&
     (isKind || (resolvedEntityId != null && resolvedEntityId.length > 0)) &&
+    !pickingGroup &&
     !create.isPending
 
   const submit = () => {
@@ -172,6 +200,9 @@ export function RaiseFlagButton({
         first_comment: firstComment.trim() || null,
         // 5pm local = end-of-workday semantics for a date-only picker.
         due_at: due ? new Date(`${due}T17:00:00`).toISOString() : null,
+        visibility: level.visibility,
+        group_id: level.groupId,
+        ai_requested: aiRequested,
       },
       {
         onSuccess: () => {
@@ -179,18 +210,21 @@ export function RaiseFlagButton({
           reset()
         },
         onError: err =>
-          notifications.error(
-            'Could not raise flag',
-            err instanceof Error ? err.message : undefined
-          ),
+          notifications.error('Could not raise flag', apiErrorMessage(err)),
       }
     )
   }
 
   return (
     <Popover
+      modal={modal}
       open={open}
       onOpenChange={o => {
+        // A modal sheet or dialog locks scrolling, which also stops the wheel in
+        // a popover opened from it, unless that popover is modal too. Radix marks
+        // the lock on the body. On a page there is none: stay non-modal, so
+        // people can still scroll behind this.
+        if (o) setModal(document.body.hasAttribute('data-scroll-locked'))
         setOpen(o)
         if (!o) reset()
       }}
@@ -212,7 +246,10 @@ export function RaiseFlagButton({
             </Button>
           ))}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 space-y-3">
+      <PopoverContent
+        align="end"
+        className="max-h-(--radix-popover-content-available-height) w-80 space-y-3 overflow-y-auto"
+      >
         <div>
           <p className="text-sm font-semibold">Raise a flag</p>
           {targetLabel && (
@@ -386,6 +423,34 @@ export function RaiseFlagButton({
         </div>
 
         <div className="space-y-1">
+          <Label className="text-xs">Who can see it</Label>
+          <VisibilitySelect
+            // Remounts on a flip so a half-made Group choice does not survive it.
+            key={String(labAnchored)}
+            value={level.visibility}
+            groupId={level.groupId}
+            onChange={(visibility, groupId) =>
+              setLevel({ visibility, groupId })
+            }
+            onPickingGroup={setPickingGroup}
+            labAnchored={labAnchored}
+          />
+        </div>
+
+        {AI_REQUEST_UI && (
+          <div className="flex items-center gap-2">
+            <Switch
+              id={aiSwitchId}
+              checked={aiRequested}
+              onCheckedChange={setAiRequested}
+            />
+            <Label htmlFor={aiSwitchId} className="text-xs">
+              AI do it
+            </Label>
+          </div>
+        )}
+
+        <div className="space-y-1">
           <Label className="text-xs">First comment (optional)</Label>
           <Textarea
             value={firstComment}
@@ -396,7 +461,15 @@ export function RaiseFlagButton({
         </div>
 
         <div className="flex justify-end gap-2 pt-1">
-          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setOpen(false)
+              // The select unmounts with the popover and forgets it too.
+              setPickingGroup(false)
+            }}
+          >
             Cancel
           </Button>
           <Button size="sm" disabled={!canSubmit} onClick={submit}>

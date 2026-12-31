@@ -22,6 +22,7 @@ import { displayName } from '@/lib/user-display'
 import { useLabCalendar } from '@/hooks/use-lab-calendar'
 import { useEntityFlags } from '@/hooks/use-flags'
 import { flagTypeDef } from '@/components/flags/flag-catalog'
+import { OPEN_STATUS_SET } from '@/components/flags/flag-status'
 import { useFlagTypesMap } from '@/services/flag-types'
 import { RaiseFlagButton } from '@/components/flags/RaiseFlagButton'
 import {
@@ -830,8 +831,6 @@ export function Tick({
   )
 }
 
-const OPEN_FLAG_STATES = new Set(['open', 'in_progress', 'blocked'])
-
 /**
  * Dennis's Flag tick, as a real Mk1 flag on the vial (or the parent sample
  * for a legacy item): no open flag opens the raise-flag compose, an open one
@@ -844,7 +843,7 @@ export function FlagCell({ item }: { item: WorksheetItemRow }) {
     : item.sample_id
   const { data } = useEntityFlags(entityType, entityId)
   const typesMap = useFlagTypesMap()
-  const open = (data ?? []).filter(f => OPEN_FLAG_STATES.has(f.status))
+  const open = (data ?? []).filter(f => OPEN_STATUS_SET.has(f.status))
   const box =
     'inline-flex h-[22px] w-[22px] items-center justify-center rounded border'
 

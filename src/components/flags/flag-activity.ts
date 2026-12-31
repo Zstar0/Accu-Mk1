@@ -3,6 +3,33 @@
  * only (the row supplies the actor prefix — "You"/name — and the flag title).
  */
 import type { ActivityItem } from '@/lib/flags-api'
+import { levelLabel } from '@/components/flags/flag-visibility'
+
+/** Reads without an actor in front: it is also logged when the task is
+ *  unassigned, resolved or handed back, not only when someone turns it off. */
+export const AI_REQUEST_CLEARED = 'AI do it turned off'
+
+/** What the actor did to the task itself, or null for any other event. The
+ *  activity feed and the thread's timeline both word these events from here. */
+export function taskChangePhrase(
+  e: Pick<ActivityItem, 'event_type' | 'from_value' | 'to_value'>
+): string | null {
+  switch (e.event_type) {
+    case 'visibility_changed': {
+      const from = levelLabel(e.from_value)
+      const to = levelLabel(e.to_value)
+      return from === to
+        ? 'moved this to another group'
+        : `changed who can see this from ${from} to ${to}`
+    }
+    case 'ai_requested':
+      return 'turned on AI do it'
+    case 'retitled':
+      return `renamed this from “${e.from_value ?? ''}” to “${e.to_value ?? ''}”`
+    default:
+      return null
+  }
+}
 
 export function activityVerb(
   item: ActivityItem,
@@ -32,8 +59,10 @@ export function activityVerb(
       return 'started watching'
     case 'watcher_removed':
       return 'stopped watching'
+    case 'ai_request_cleared':
+      return `updated this: ${AI_REQUEST_CLEARED}`
     default:
-      return 'updated this'
+      return taskChangePhrase(item) ?? 'updated this'
   }
 }
 

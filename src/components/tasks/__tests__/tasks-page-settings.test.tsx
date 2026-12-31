@@ -68,7 +68,7 @@ describe('parseTasksSettings', () => {
         ghost: 200,
       },
     })
-    expect(p.tab).toBe('assigned')
+    expect(p.tab).toBe('waiting')
     expect(p.sorting).toEqual([])
     // positive values clamped; <= 0, NaN and unknown ids dropped
     expect(p.columnSizing).toEqual({ title: 900, type: 80 })
@@ -227,7 +227,7 @@ describe('useTasksPageSettings', () => {
     useAuthStore.setState({ user: { id: 2 } as AuthUser })
     const second = await mountReady(client)
     expect(get).toHaveBeenCalledTimes(2)
-    expect(second.result.current.settings.tab).toBe('assigned')
+    expect(second.result.current.settings.tab).toBe('waiting')
 
     // User 2's first change saves user 2's layout, not user 1's merged in.
     act(() =>
@@ -236,7 +236,7 @@ describe('useTasksPageSettings', () => {
     second.unmount()
     expect(put).toHaveBeenLastCalledWith(
       'tasks.page',
-      expect.objectContaining({ tab: 'assigned' })
+      expect.objectContaining({ tab: 'waiting' })
     )
   })
 })

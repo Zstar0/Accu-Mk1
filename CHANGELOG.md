@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Tasks
+- **A task can be private or for one group.** "Who can see it" in the New task dialog and on the task offers Private, Group, Lab team and Everyone. A task tied to a sample, order or worksheet is always for the lab team.
+- **Tasks have a Review status.** A task handed back for review shows a "Needs from you" line with the one thing its person has to do.
+- **A task can be renamed.** Its raiser, its assignee or an admin clicks the pencil beside the title.
+- **The Tasks page opens on Waiting on me.** "Assigned to me" there is now three tabs: Waiting on me (tasks in review), To do, and later With my AI. Waiting on me and To do show how many tasks they hold.
+- **The "AI do it" switch is built and stays hidden** until personal AI connections ship.
+- **Every existing task stays visible to the lab team exactly as before.**
+
 ## v1.67.0 - 2026-12-28
 
 ### Order Dashboard
