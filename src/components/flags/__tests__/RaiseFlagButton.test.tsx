@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@/test/test-utils'
 
+vi.mock('@/components/flags/ai-request-ui', () => ({ AI_REQUEST_UI: true }))
 // Mock the user directory + create mutation so the compose doesn't hit the net.
 vi.mock('@/components/flags/flag-users', () => ({
   useFlagUsers: () => new Map(),

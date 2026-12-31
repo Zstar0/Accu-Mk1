@@ -17,6 +17,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 // button on an ordinary page.
 vi.setConfig({ testTimeout: 15000 })
 
+vi.mock('@/components/flags/ai-request-ui', () => ({ AI_REQUEST_UI: true }))
 const create = vi.hoisted(() => vi.fn())
 vi.mock('@/components/flags/flag-users', () => ({
   useFlagUsers: () => new Map([[5, { id: 5 }]]),

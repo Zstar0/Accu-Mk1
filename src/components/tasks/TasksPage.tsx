@@ -123,6 +123,8 @@ function TasksBody({
     unreadIds,
     unreadCount,
     waitingCount,
+    todoCount,
+    withAiCount,
     buckets,
     assignedDots,
   } = useTaskList(tab, filter)
@@ -134,6 +136,11 @@ function TasksBody({
     raised: buckets.raised,
     watching: buckets.watching,
     all_open: buckets.allOpen,
+  }
+  const counts: Partial<Record<TasksTab, number>> = {
+    waiting: waitingCount,
+    todo: todoCount,
+    with_ai: withAiCount,
   }
   const loaded = !isLoading && !isError
   const filteredOut = total > 0 && visibleFlags.length === 0 && !searchPending
@@ -150,9 +157,9 @@ function TasksBody({
                 className="rounded-b-none border-b-2 border-transparent px-3 py-1.5 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
               >
                 {t.label}
-                {t.value === 'waiting' && waitingCount > 0 && (
+                {(counts[t.value] ?? 0) > 0 && (
                   <span className="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">
-                    {waitingCount}
+                    {counts[t.value]}
                   </span>
                 )}
                 {t.value === 'unread' && unreadCount > 0 && (

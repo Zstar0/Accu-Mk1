@@ -86,7 +86,11 @@ import {
   STATUS_DOT,
   statusLabel,
 } from '@/components/flags/flag-status'
-import { levelLabel } from '@/components/flags/flag-visibility'
+import { AI_REQUEST_UI } from '@/components/flags/ai-request-ui'
+import {
+  AI_REQUEST_CLEARED,
+  taskChangePhrase,
+} from '@/components/flags/flag-activity'
 import { useLabAnchored } from '@/components/flags/use-lab-anchored'
 import { VisibilitySelect } from '@/components/flags/VisibilitySelect'
 import { FlagAvatar } from '@/components/flags/FlagAvatar'
@@ -309,8 +313,14 @@ export function FlagThread({
         return `Assigned to ${nameForUser(users, e.to_value ? Number(e.to_value) : null)}`
       case 'unassigned':
         return `${actor} unassigned this`
-      case 'status_changed':
-        return `Status → ${statusLabel(e.to_value ?? '')} · ${actor}`
+      case 'status_changed': {
+        // A hand back logs its ask here; the task's own copy is cleared later.
+        const ask = e.details?.needs_from_you
+        const line = `Status → ${statusLabel(e.to_value ?? '')} · ${actor}`
+        return typeof ask === 'string' && ask
+          ? `${line} · Needs from you: ${ask}`
+          : line
+      }
       case 'watcher_added':
         return `${actor} started watching`
       case 'watcher_removed':
@@ -321,22 +331,14 @@ export function FlagThread({
         return `${actor} changed the due date to ${e.to_value ? formatDateTime(e.to_value) : ''}`
       case 'due_cleared':
         return `${actor} cleared the due date`
-      case 'visibility_changed': {
-        const from = levelLabel(e.from_value)
-        const to = levelLabel(e.to_value)
-        return from === to
-          ? `${actor} moved this to another group`
-          : `${actor} changed who can see this from ${from} to ${to}`
-      }
-      case 'ai_requested':
-        return `${actor} turned on AI do it`
       case 'ai_request_cleared':
-        // Also written when the task is unassigned, resolved or handed back.
-        return `AI do it turned off · ${actor}`
-      case 'retitled':
-        return `${actor} renamed this from “${e.from_value ?? ''}” to “${e.to_value ?? ''}”`
-      default:
-        return `${actor} · ${e.event_type.replaceAll('_', ' ')}`
+        return `${AI_REQUEST_CLEARED} · ${actor}`
+      default: {
+        const phrase = taskChangePhrase(e)
+        return phrase
+          ? `${actor} ${phrase}`
+          : `${actor} · ${e.event_type.replaceAll('_', ' ')}`
+      }
     }
   }
 
@@ -556,7 +558,7 @@ export function FlagThread({
               className="flex items-center justify-center gap-2 text-[11px] text-muted-foreground"
             >
               <span className="h-px flex-1 bg-border" />
-              <span className="text-center">
+              <span className="min-w-0 break-words text-center">
                 {eventText(entry.event)} · {formatDateTime(entry.at)}
               </span>
               <span className="h-px flex-1 bg-border" />
@@ -848,17 +850,19 @@ function ThreadLevelAndAi({
         labAnchored={labAnchored}
         disabled={setLevel.isPending}
       />
-      <div className="flex h-8 items-center gap-2">
-        <Switch
-          id={`flag-ai-${flag.id}`}
-          checked={aiOn}
-          disabled={!isOpen || setAi.isPending}
-          onCheckedChange={on => setAi.mutate(on, { onError: showRefusal })}
-        />
-        <Label htmlFor={`flag-ai-${flag.id}`} className="text-xs">
-          AI do it
-        </Label>
-      </div>
+      {AI_REQUEST_UI && (
+        <div className="flex h-8 items-center gap-2">
+          <Switch
+            id={`flag-ai-${flag.id}`}
+            checked={aiOn}
+            disabled={!isOpen || setAi.isPending}
+            onCheckedChange={on => setAi.mutate(on, { onError: showRefusal })}
+          />
+          <Label htmlFor={`flag-ai-${flag.id}`} className="text-xs">
+            AI do it
+          </Label>
+        </div>
+      )}
     </div>
   )
 }

@@ -12,7 +12,7 @@ vi.mock('@/components/flags/flag-users', () => ({
   avatarUrlForUser: () => null,
 }))
 
-const flag = (): FlagResponse =>
+const flag = (over: Partial<FlagResponse> = {}): FlagResponse =>
   ({
     id: 1,
     entity_type: 'sample',
@@ -29,6 +29,7 @@ const flag = (): FlagResponse =>
     resolved_by: null,
     due_at: null,
     entity: null,
+    ...over,
   }) as FlagResponse
 
 describe('FlagCard search snippet', () => {
@@ -46,5 +47,36 @@ describe('FlagCard search snippet', () => {
   it('renders no snippet affordance without the search prop', () => {
     render(<FlagCard flag={flag()} />)
     expect(screen.queryByText(/matched in comments/i)).toBeNull()
+  })
+})
+
+describe('FlagCard markers', () => {
+  it('marks a private or group task, AI work and the ask while in review', () => {
+    const asked = { ai_requested_at: '2026-12-30T00:00:00Z' }
+    const { rerender } = render(
+      <FlagCard flag={flag({ visibility: 'private', ...asked })} />
+    )
+    expect(screen.getByLabelText('Private')).toBeInTheDocument()
+    expect(screen.getByText('AI do it')).toBeInTheDocument()
+
+    rerender(
+      <FlagCard
+        flag={flag({
+          visibility: 'group',
+          status: 'review',
+          needs_from_you: 'pick A or B',
+          ai_last_at: '2026-12-30T00:00:00Z',
+        })}
+      />
+    )
+    expect(screen.getByLabelText('Group')).toBeInTheDocument()
+    expect(screen.getByText('AI')).toBeInTheDocument()
+    expect(screen.getByText('Needs from you: pick A or B')).toBeInTheDocument()
+
+    rerender(
+      <FlagCard flag={flag({ visibility: 'team', needs_from_you: 'stale' })} />
+    )
+    expect(screen.queryByRole('img')).toBeNull()
+    expect(screen.queryByText(/^AI|Needs from you/)).toBeNull()
   })
 })

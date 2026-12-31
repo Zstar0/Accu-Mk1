@@ -97,6 +97,42 @@ export function TypePillCell({ def }: { def: FlagTypeDef }) {
   )
 }
 
+/** Lock on a private task, people on a group one. Shared with FlagCard, like the
+ *  AI chip and the ask line below. */
+export function VisibilityIcon({ flag }: { flag: FlagResponse }) {
+  if (flag.visibility !== 'private' && flag.visibility !== 'group') return null
+  const Icon = flag.visibility === 'private' ? Lock : Users
+  return (
+    <Icon
+      role="img"
+      aria-label={VISIBILITY_LABELS[flag.visibility]}
+      className="h-3 w-3 shrink-0 text-muted-foreground"
+    />
+  )
+}
+
+/** An open AI request wins over past AI work. */
+export function AiChip({ flag }: { flag: FlagResponse }) {
+  const text = flag.ai_requested_at ? 'AI do it' : flag.ai_last_at ? 'AI' : null
+  if (!text) return null
+  return (
+    <span className="shrink-0 rounded-full border px-1.5 text-[9px] font-medium text-foreground/70">
+      {text}
+    </span>
+  )
+}
+
+/** The ask of a task in review. */
+export function AskLine({ flag }: { flag: FlagResponse }) {
+  const ask = flag.status === 'review' ? flag.needs_from_you : null
+  if (!ask) return null
+  return (
+    <div className="truncate text-[11px] text-muted-foreground" title={ask}>
+      Needs from you: {ask}
+    </div>
+  )
+}
+
 /** Title with its visibility icon, AI chip and search-hit marker (the match came
  *  from a comment). A task in review adds a second line with the ask. */
 export function TitleCell({
@@ -106,38 +142,15 @@ export function TitleCell({
   flag: FlagResponse
   search?: FlagSearchMeta
 }) {
-  const aiChip = flag.ai_requested_at
-    ? 'AI do it'
-    : flag.ai_last_at
-      ? 'AI'
-      : null
-  const ask = flag.status === 'review' ? flag.needs_from_you : null
   return (
     <div className="min-w-0">
       <span
         className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground"
         title={search ? search.snippet : flag.title}
       >
-        {flag.visibility === 'private' && (
-          <Lock
-            role="img"
-            aria-label={VISIBILITY_LABELS.private}
-            className="h-3 w-3 shrink-0 text-muted-foreground"
-          />
-        )}
-        {flag.visibility === 'group' && (
-          <Users
-            role="img"
-            aria-label={VISIBILITY_LABELS.group}
-            className="h-3 w-3 shrink-0 text-muted-foreground"
-          />
-        )}
+        <VisibilityIcon flag={flag} />
         <span className="truncate">{flag.title}</span>
-        {aiChip && (
-          <span className="shrink-0 rounded-full border px-1.5 text-[9px] font-medium text-foreground/70">
-            {aiChip}
-          </span>
-        )}
+        <AiChip flag={flag} />
         {search && (
           <span
             className="shrink-0 rounded-full bg-[var(--flag-unread)]/15 px-1.5 text-[9px] font-medium text-foreground/70"
@@ -147,11 +160,7 @@ export function TitleCell({
           </span>
         )}
       </span>
-      {ask && (
-        <div className="truncate text-[11px] text-muted-foreground" title={ask}>
-          Needs from you: {ask}
-        </div>
-      )}
+      <AskLine flag={flag} />
     </div>
   )
 }

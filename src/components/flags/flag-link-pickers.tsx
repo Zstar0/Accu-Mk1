@@ -8,6 +8,7 @@
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -19,6 +20,7 @@ import {
 } from '@/components/ui/select'
 import { flagKeys, useEntitySearch, useFlagSearch } from '@/hooks/use-flags'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
+import { apiErrorMessage } from '@/lib/api'
 import { addEntityLink, addFlagLink } from '@/lib/flags-api'
 import type { FlagStatus } from '@/lib/flags-api'
 import { flagTypeDef } from '@/components/flags/flag-catalog'
@@ -111,6 +113,7 @@ export function EntityLinkPicker({ flagId }: { flagId: number }) {
       setActive(0)
       setOpen(false)
     },
+    onError: e => toast.error(apiErrorMessage(e)),
   })
 
   const pick = (i: number) => {
@@ -205,6 +208,7 @@ export function FlagLinkPicker({ flagId }: { flagId: number }) {
       setActive(0)
       setOpen(false)
     },
+    onError: e => toast.error(apiErrorMessage(e)),
   })
 
   const pick = (i: number) => {

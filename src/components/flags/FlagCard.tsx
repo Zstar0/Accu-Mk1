@@ -25,6 +25,11 @@ import {
   STATUS_DOT,
   OPEN_STATUSES,
 } from '@/components/flags/flag-status'
+import {
+  AiChip,
+  AskLine,
+  VisibilityIcon,
+} from '@/components/flags/flag-table-cells'
 import { FlagAvatar } from '@/components/flags/FlagAvatar'
 import type { FlagSearchMeta } from '@/components/flags/flag-search'
 
@@ -172,9 +177,12 @@ export function FlagCard({
           )}
         </div>
 
-        <div className="truncate text-sm font-semibold text-foreground">
-          {flag.title}
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
+          <VisibilityIcon flag={flag} />
+          <span className="truncate">{flag.title}</span>
+          <AiChip flag={flag} />
         </div>
+        <AskLine flag={flag} />
 
         {search && (
           <div className="mt-0.5 truncate text-[11px] italic text-muted-foreground">

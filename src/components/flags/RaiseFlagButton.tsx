@@ -25,6 +25,7 @@ import { useFlagTypes } from '@/services/flag-types'
 import { useItemKinds, BUILTIN_ITEM_KINDS } from '@/services/item-kinds'
 import { useFlagUsers, nameForUser } from '@/components/flags/flag-users'
 import { entityLabel } from '@/components/flags/flag-entity'
+import { AI_REQUEST_UI } from '@/components/flags/ai-request-ui'
 import { VisibilitySelect } from '@/components/flags/VisibilitySelect'
 import { useLabAnchored } from '@/components/flags/use-lab-anchored'
 
@@ -209,10 +210,7 @@ export function RaiseFlagButton({
           reset()
         },
         onError: err =>
-          notifications.error(
-            'Could not raise flag',
-            apiErrorMessage(err)
-          ),
+          notifications.error('Could not raise flag', apiErrorMessage(err)),
       }
     )
   }
@@ -439,16 +437,18 @@ export function RaiseFlagButton({
           />
         </div>
 
-        <div className="flex items-center gap-2">
-          <Switch
-            id={aiSwitchId}
-            checked={aiRequested}
-            onCheckedChange={setAiRequested}
-          />
-          <Label htmlFor={aiSwitchId} className="text-xs">
-            AI do it
-          </Label>
-        </div>
+        {AI_REQUEST_UI && (
+          <div className="flex items-center gap-2">
+            <Switch
+              id={aiSwitchId}
+              checked={aiRequested}
+              onCheckedChange={setAiRequested}
+            />
+            <Label htmlFor={aiSwitchId} className="text-xs">
+              AI do it
+            </Label>
+          </div>
+        )}
 
         <div className="space-y-1">
           <Label className="text-xs">First comment (optional)</Label>

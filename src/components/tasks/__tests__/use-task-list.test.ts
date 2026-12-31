@@ -9,6 +9,8 @@ import { EMPTY_FLAG_FILTER } from '@/components/flags/flag-filter'
 import { useAuthStore, type AuthUser } from '@/store/auth-store'
 import { useTaskList } from '@/components/tasks/use-task-list'
 
+vi.mock('@/components/flags/ai-request-ui', () => ({ AI_REQUEST_UI: true }))
+
 const useFlagsList = vi.fn()
 const useFlagUnread = vi.fn()
 const useFlagSearch = vi.fn()
@@ -161,10 +163,12 @@ describe('useTaskList', () => {
           createElement(QueryClientProvider, { client }, children),
       }
     )
+    // The other tabs' counts fetch their own lists.
+    const fetches = () =>
+      listFlags.mock.calls.filter(([, params]) => params?.status === 'review')
     await waitFor(() => expect(result.current.waitingCount).toBe(1))
     expect(ids(result.current.visibleFlags)).toEqual([1])
-    expect(listFlags).toHaveBeenCalledTimes(1)
-    expect(listFlags).toHaveBeenCalledWith('assigned', { status: 'review' })
+    expect(fetches()).toEqual([['assigned', { status: 'review' }]])
 
     // What the stream glue does on a flag event.
     listFlags.mockResolvedValue([
@@ -174,8 +178,49 @@ describe('useTaskList', () => {
     await act(() => client.invalidateQueries({ queryKey: flagKeys.lists() }))
     await waitFor(() => expect(result.current.waitingCount).toBe(2))
     expect(ids(result.current.visibleFlags)).toEqual([1, 2])
-    expect(listFlags).toHaveBeenCalledTimes(2)
+    expect(fetches()).toHaveLength(2)
   })
+
+  it.each(['todo', 'with_ai'] as const)(
+    'the %s rows and count share one fetch, and both counts show on any tab',
+    async tab => {
+      const actual = await vi.importActual<typeof UseFlags>('@/hooks/use-flags')
+      useFlagsList.mockImplementation(actual.useFlagsList)
+      const asked = { ai_requested_at: '2026-12-30T00:00:00Z' }
+      const mine = [
+        flag(1, 'Mine'),
+        flag(2, 'Mine too', 'blocked'),
+        flag(3, 'Handed back', 'review'),
+        { ...flag(4, 'With AI'), ...asked },
+      ]
+      const list = vi.fn((_tab: string, params?: Record<string, unknown>) =>
+        Promise.resolve(
+          params?.status
+            ? mine.filter(f => f.status === params.status)
+            : params?.ai_requested
+              ? mine.filter(f => f.ai_requested_at)
+              : mine
+        )
+      )
+      listFlags.mockImplementation(list)
+      const client = new QueryClient()
+      const { result } = renderHook(() => useTaskList(tab, EMPTY_FLAG_FILTER), {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client }, children),
+      })
+      await waitFor(() =>
+        expect(result.current).toMatchObject({
+          waitingCount: 1,
+          todoCount: 2,
+          withAiCount: 1,
+        })
+      )
+      expect(ids(result.current.visibleFlags)).toEqual(
+        tab === 'todo' ? [1, 2] : [4]
+      )
+      expect(list).toHaveBeenCalledTimes(3) // one per tab, none for the rows
+    }
+  )
 
   it('activity returns an empty list', () => {
     const { result } = renderHook(() =>

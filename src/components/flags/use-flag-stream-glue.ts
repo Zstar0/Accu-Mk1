@@ -304,6 +304,15 @@ export function useFlagStreamGlue(): void {
     )
       return
 
+    // The AI request going on or off is not news to anyone. A hand back is one
+    // act in several events: the status change that follows is its one notice.
+    if (
+      e.event_type === 'ai_requested' ||
+      e.event_type === 'ai_request_cleared' ||
+      (e.event_type === 'commented' && e.details?.handback === true)
+    )
+      return
+
     const me = useAuthStore.getState().user?.id ?? null
     const ui = useUIStore.getState()
     const showingThisThread =

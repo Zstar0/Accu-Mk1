@@ -5,6 +5,7 @@
  */
 import { useAuthStore } from '@/store/auth-store'
 import { useFlagsList, useFlagUnread, useFlagSearch } from '@/hooks/use-flags'
+import { AI_REQUEST_UI } from '@/components/flags/ai-request-ui'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
 import { unreadBuckets } from '@/components/flags/unread-buckets'
 import {
@@ -34,6 +35,10 @@ export interface TaskList {
   unreadCount: number
   /** Rows on Waiting on me, whatever tab is open. */
   waitingCount: number
+  /** Rows on To do, whatever tab is open. */
+  todoCount: number
+  /** Rows on With my AI, whatever tab is open; 0 while that tab is hidden. */
+  withAiCount: number
   buckets: ReturnType<typeof unreadBuckets>
   /** Unread dots for the tabs that split the `assigned` bucket. */
   assignedDots: ReturnType<typeof assignedTabDots>
@@ -41,6 +46,14 @@ export interface TaskList {
 
 /** Shared empty map for the non-search branch (avoids a new Map() per render). */
 const EMPTY_SEARCH_META = new Map<number, FlagSearchMeta>()
+
+/** How many rows a tab has. Same query key as the tab itself, so on that tab the
+ *  count and the rows share one fetch and update together. */
+function useTabCount(tab: TasksTab): number {
+  const { apiTab, params, keep } = tabQuery(tab)
+  const { data } = useFlagsList(apiTab, params)
+  return (keep ? data?.filter(keep) : data)?.length ?? 0
+}
 
 // ponytail: duplicates FlagsFlyout's un-scoped derivation; switch the flyout to this hook in a later change.
 export function useTaskList(tab: TasksTab, filter: FlagFilterState): TaskList {
@@ -50,10 +63,10 @@ export function useTaskList(tab: TasksTab, filter: FlagFilterState): TaskList {
 
   const { apiTab, params, keep } = tabQuery(tab)
   const listQuery = useFlagsList(apiTab, params)
-  // Same query key as the Waiting on me tab, so on that tab the count and the
-  // rows share one fetch and update together.
-  const waiting = tabQuery('waiting')
-  const waitingQuery = useFlagsList(waiting.apiTab, waiting.params)
+  const waitingCount = useTabCount('waiting')
+  const todoCount = useTabCount('todo')
+  // Hidden tab: ask for To do again, which adds no fetch.
+  const aiCount = useTabCount(AI_REQUEST_UI ? 'with_ai' : 'todo')
   // One unread query: the Unread tab's list, row markers and tab dots.
   const unreadQuery = useFlagUnread()
   const unreadFlags = unreadQuery.data ?? []
@@ -92,7 +105,9 @@ export function useTaskList(tab: TasksTab, filter: FlagFilterState): TaskList {
     searchPending: searchActive && searchQuery.isFetching,
     unreadIds,
     unreadCount: unreadFlags.length,
-    waitingCount: waitingQuery.data?.length ?? 0,
+    waitingCount,
+    todoCount,
+    withAiCount: AI_REQUEST_UI ? aiCount : 0,
     buckets,
     assignedDots: assignedTabDots(unreadFlags, me),
   }

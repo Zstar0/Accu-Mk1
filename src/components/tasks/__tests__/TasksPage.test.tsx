@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   tableProps: null as Record<string, unknown> | null,
 }))
 
+vi.mock('@/components/flags/ai-request-ui', () => ({ AI_REQUEST_UI: true }))
 vi.mock('@/components/tasks/tasks-page-settings', () => ({
   useTasksPageSettings: () => ({
     ready: m.ready,
@@ -65,6 +66,8 @@ function list(over: Partial<TaskList> = {}): TaskList {
     unreadIds: new Set(),
     unreadCount: 0,
     waitingCount: 0,
+    todoCount: 0,
+    withAiCount: 0,
     assignedDots: { waiting: false, todo: false, with_ai: false },
     buckets: {
       assigned: false,
@@ -178,6 +181,22 @@ describe('TasksPage', () => {
     expect(
       screen.getByRole('tab', { name: /Waiting on me/ })
     ).toHaveTextContent(/^Waiting on me3$/)
+  })
+
+  it('To do and With my AI show their counts only above zero', () => {
+    const none = render(<TasksPage />)
+    for (const name of ['To do', 'With my AI'])
+      expect(screen.getByRole('tab', { name }).textContent).toBe(name)
+    none.unmount()
+
+    m.list = list({ todoCount: 5, withAiCount: 2 })
+    render(<TasksPage />)
+    expect(screen.getByRole('tab', { name: /To do/ }).textContent).toBe(
+      'To do5'
+    )
+    expect(screen.getByRole('tab', { name: /With my AI/ }).textContent).toBe(
+      'With my AI2'
+    )
   })
 
   it('each unread dot sits on its own tab, beside the Waiting on me count', () => {

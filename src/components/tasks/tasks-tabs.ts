@@ -1,4 +1,5 @@
 import type { FlagResponse, FlagTab, ListFlagsParams } from '@/lib/flags-api'
+import { AI_REQUEST_UI } from '@/components/flags/ai-request-ui'
 import { OPEN_STATUS_SET } from '@/components/flags/flag-status'
 
 /** The Tasks page's tab axis. `tabQuery` maps each tab to its list query;
@@ -14,7 +15,7 @@ export type TasksTab =
   | 'unread'
   | 'activity'
 
-export const TASKS_TABS: { value: TasksTab; label: string }[] = [
+const ALL_TABS: { value: TasksTab; label: string }[] = [
   { value: 'waiting', label: 'Waiting on me' },
   { value: 'todo', label: 'To do' },
   { value: 'with_ai', label: 'With my AI' },
@@ -25,6 +26,10 @@ export const TASKS_TABS: { value: TasksTab; label: string }[] = [
   { value: 'unread', label: 'Unread' },
   { value: 'activity', label: 'Activity' },
 ]
+
+export const TASKS_TABS = ALL_TABS.filter(
+  t => AI_REQUEST_UI || t.value !== 'with_ai'
+)
 
 export const DEFAULT_TASKS_TAB: TasksTab = 'waiting'
 
@@ -38,7 +43,8 @@ export interface TabQuery {
 }
 
 /** The list query behind a tab. Waiting on me, To do and With my AI split my
- *  open tasks between them: each task sits in exactly one of the three. */
+ *  open tasks between them: each task sits in exactly one of the three. While
+ *  `AI_REQUEST_UI` is off there is no With my AI, and To do keeps its tasks. */
 export function tabQuery(tab: TasksTab): TabQuery {
   switch (tab) {
     case 'waiting':
@@ -50,7 +56,8 @@ export function tabQuery(tab: TasksTab): TabQuery {
     case 'todo':
       return {
         apiTab: 'assigned',
-        keep: f => f.status !== 'review' && !f.ai_requested_at,
+        keep: f =>
+          f.status !== 'review' && !(AI_REQUEST_UI && f.ai_requested_at),
       }
     case 'with_ai':
       return {
@@ -80,6 +87,6 @@ export function assignedTabDots(unread: FlagResponse[], me: number | null) {
   return {
     waiting: holds('waiting'),
     todo: holds('todo'),
-    with_ai: holds('with_ai'),
+    with_ai: AI_REQUEST_UI && holds('with_ai'),
   }
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { FlagResponse } from '@/lib/flags-api'
 import {
   DEFAULT_TASKS_TAB,
@@ -7,6 +7,8 @@ import {
   tabQuery,
 } from '@/components/tasks/tasks-tabs'
 import { parseTasksSettings } from '@/components/tasks/tasks-page-settings'
+
+vi.mock('@/components/flags/ai-request-ui', () => ({ AI_REQUEST_UI: true }))
 
 const flag = (over: Partial<FlagResponse>) =>
   ({ status: 'open', ai_requested_at: null, ...over }) as FlagResponse

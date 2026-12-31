@@ -12,7 +12,10 @@ vi.mock('sonner', () => ({ toast }))
 // Stub the query client so the glue's blanket invalidate needs no provider.
 vi.mock('@tanstack/react-query', async orig => ({
   ...((await orig()) as object),
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({
+    invalidateQueries: vi.fn(),
+    getQueryData: () => undefined,
+  }),
 }))
 const markUnseen = vi.fn()
 vi.mock('@/components/flags/use-flag-unseen', () => ({
@@ -63,5 +66,49 @@ describe('stream glue ignores comment_reaction', () => {
     expect(toast.info).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
     expect(markUnseen).not.toHaveBeenCalled()
+  })
+})
+
+describe('stream glue on a hand back and the AI switch', () => {
+  beforeEach(() => {
+    useAuthStore.setState({ user: { id: 42 } as never })
+    vi.clearAllMocks()
+  })
+
+  async function send(event_type: string, details: Record<string, unknown>) {
+    const { useFlagStreamGlue } =
+      await import('@/components/flags/use-flag-stream-glue')
+    const { renderHook } = await import('@testing-library/react')
+    renderHook(() => useFlagStreamGlue())
+    handler({
+      event_type,
+      flag_id: 7,
+      actor_id: 1,
+      details,
+      event_id: 1,
+      flag: {
+        id: 7,
+        title: 't',
+        type: 'question',
+        kind: 'issue',
+        status: 'review',
+        entity_type: 'general_task',
+        entity_id: null,
+        assignee_id: 42,
+        created_by: 42,
+      },
+    })
+    return Object.values(toast).flatMap(t => t.mock.calls).length
+  }
+
+  it.each([
+    ['ai_requested', {}, 0],
+    ['ai_request_cleared', {}, 0],
+    ['commented', { handback: true }, 0],
+    ['status_changed', { needs_from_you: 'pick one' }, 1],
+    ['commented', {}, 1],
+  ])('%s %o raises %i toasts', async (event_type, details, toasts) => {
+    expect(await send(event_type, details)).toBe(toasts)
+    expect(markUnseen).toHaveBeenCalledTimes(toasts)
   })
 })

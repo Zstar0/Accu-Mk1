@@ -17,6 +17,7 @@ import { FlagsFlyout } from '@/components/flags/FlagsFlyout'
 // the path it takes in the app: a JSON `detail` on a non-2xx reply.
 vi.setConfig({ testTimeout: 15000 })
 
+vi.mock('@/components/flags/ai-request-ui', () => ({ AI_REQUEST_UI: true }))
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('sonner', () => ({ toast: { error: toastError } }))
 
@@ -405,6 +406,19 @@ describe('FlagThread history', () => {
         to_value: 'group:4',
       },
       'Ada moved this to another group',
+    ],
+    [
+      {
+        event_type: 'status_changed',
+        from_value: 'in_progress',
+        to_value: 'review',
+        details: { needs_from_you: 'Pick one of the two quotes' },
+      },
+      'Status → Review · Ada · Needs from you: Pick one of the two quotes',
+    ],
+    [
+      { event_type: 'status_changed', to_value: 'blocked', details: {} },
+      'Status → Blocked · Ada',
     ],
     [{ event_type: 'ai_requested' }, 'Ada turned on AI do it'],
     [{ event_type: 'ai_request_cleared' }, 'AI do it turned off · Ada'],
