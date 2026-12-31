@@ -846,3 +846,14 @@ Left for later plans, by the spec's build order: personal AI connections and the
   `mutate()`; and a custom general item kind counts as a lab item until the kind list has loaded.
 - Follow-up, any time: in a full frontend run the first `FlagsFlyout` and `RaiseFlagButton` tests hit the 5 s
   timeout on first import and their late renders leak into the next test. The same happens on master.
+- Follow-up, any time: a comment, attachment, status or due date change that started just before a task went
+  private still lands on it, because those writers do not check again after waiting. Its live update goes only
+  to the people on the task (`_refresh_level`), so nothing leaks. `_lock_visible_flag` in `add_comment` and
+  `add_attachment` closes it there; `change_status` cannot use it as is, because hand back sets fields first.
+- Follow-up, any time: an event's audience reads the assignee from before the lock, so someone unassigned from
+  a private task at that instant can still get that one update.
+- Follow-up, any time: linking the same two tasks from both sides at the same instant answers 500 for the loser
+  (the unique rule on `flag_links`; the link is stored once). The same happens on master.
+- Rule for any new lock on a task row: `FOR NO KEY UPDATE` unless the row's key changes. A writer that has
+  inserted a comment, attachment or link already holds a key-share lock on the task, and two of them asking for
+  `FOR UPDATE` deadlock. Proven on Postgres on 2026-12-30; SQLite cannot show it.

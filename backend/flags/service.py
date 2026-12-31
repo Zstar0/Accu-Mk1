@@ -122,12 +122,19 @@ def _refresh_level(db, flag) -> None:
     for a level change. Without it a comment written while the task goes private would be
     sent to everyone. Only the two level columns are read, so this writer's other unflushed
     changes stay. Skipped when this writer is the one changing the level: it holds the lock
-    already, and a re-read would undo the change. SQLite ignores the lock."""
+    already, and a re-read would undo the change. SQLite ignores the lock.
+
+    The lock is FOR NO KEY UPDATE, never FOR UPDATE. A writer that has already inserted a
+    comment, attachment or link holds a key-share lock on the task through the foreign
+    key; two such writers each asking for FOR UPDATE wait on each other and Postgres
+    kills one. The weaker lock passes key-share locks and still waits for, and blocks, a
+    level change, which takes FOR UPDATE."""
     state = sa_inspect(flag)
     if (state.attrs.visibility.history.has_changes()
             or state.attrs.group_id.history.has_changes()):
         return
-    db.refresh(flag, attribute_names=("visibility", "group_id"), with_for_update=True)
+    db.refresh(flag, attribute_names=("visibility", "group_id"),
+               with_for_update={"key_share": True})
 
 
 def _audit(db, flag, actor_id, event_type, *, from_value=None, to_value=None, details=None):
