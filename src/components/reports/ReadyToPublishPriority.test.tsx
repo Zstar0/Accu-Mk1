@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import type { ReadyRow } from '@/lib/api'
 import * as api from '@/lib/api'
-import type { Priority } from '@/lib/api-priorities'
+import { getPriorities, type Priority } from '@/lib/api-priorities'
 import { ReadyToPublishReport } from '@/components/reports/ReadyToPublishReport'
 
 vi.mock(import('@/lib/api'), async importOriginal => ({
@@ -14,38 +14,40 @@ vi.mock(import('@/lib/api'), async importOriginal => ({
 
 vi.mock(import('@/lib/api-priorities'), async importOriginal => ({
   ...(await importOriginal()),
-  getPriorities: vi.fn(async (): Promise<Priority[]> => [
-    {
-      key: 'expedited',
-      name: 'Expedited',
-      rank: 20,
-      icon: 'chevrons-up',
-      color: 'red',
-      pulse: true,
-      is_default: false,
-      is_active: true,
-      sla_tier_id: null,
-      explicit_count: 0,
-    },
-    {
-      key: 'default',
-      name: 'Default',
-      rank: 0,
-      icon: 'minus',
-      color: 'zinc',
-      pulse: false,
-      is_default: true,
-      is_active: true,
-      sla_tier_id: null,
-      explicit_count: 0,
-    },
-  ]),
+  getPriorities: vi.fn(),
 }))
 
 // Its rollup and flag types are their own queries; not under test here.
 vi.mock('@/components/flags/FlagIndicator', () => ({
   FlagIndicator: () => null,
 }))
+
+const PRIORITIES: Priority[] = [
+  {
+    key: 'expedited',
+    name: 'Expedited',
+    rank: 20,
+    icon: 'chevrons-up',
+    color: 'red',
+    pulse: true,
+    is_default: false,
+    is_active: true,
+    sla_tier_id: null,
+    explicit_count: 0,
+  },
+  {
+    key: 'default',
+    name: 'Default',
+    rank: 0,
+    icon: 'minus',
+    color: 'zinc',
+    pulse: false,
+    is_default: true,
+    is_active: true,
+    sla_tier_id: null,
+    explicit_count: 0,
+  },
+]
 
 const row = (
   sample_id: string,
@@ -71,6 +73,7 @@ const row = (
 
 describe('Ready to Publish priority', () => {
   it('names an Expedited sample and leaves a default one unmarked', async () => {
+    vi.mocked(getPriorities).mockResolvedValue(PRIORITIES)
     vi.mocked(api.getReadyToPublish).mockResolvedValue({
       generated_at: '',
       rows: [
