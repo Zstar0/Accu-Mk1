@@ -445,5 +445,8 @@ describe('FlagThread history', () => {
     expect(
       await screen.findByText(t => t.startsWith(`${text} · `))
     ).toBeInTheDocument()
+    expect(screen.queryAllByText(/Needs from you/)).toHaveLength(
+      text.includes('Needs from you') ? 1 : 0
+    )
   })
 })
