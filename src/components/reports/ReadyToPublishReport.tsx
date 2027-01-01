@@ -266,9 +266,15 @@ function SampleLine({
       <td className={cn('py-1.5 pr-2 align-top', indent ? 'pl-8' : 'pl-3')}>
         <div className="font-mono text-sm text-primary inline-flex items-center gap-1.5">
           {row.sample_id}
-          {/* Same glyph as the samples list / inbox; renders nothing on the
+          {/* Same glyph as the samples list / inbox, with the priority's name
+              so an Expedited sample reads at a glance; renders nothing on the
               default priority. */}
-          <PriorityGlyph priority={row.effective_priority} size="row" />
+          <PriorityGlyph
+            priority={row.effective_priority}
+            size="card"
+            showLabel
+            className="font-sans"
+          />
         </div>
         <div className="text-[11px] text-muted-foreground">
           {!indent && (

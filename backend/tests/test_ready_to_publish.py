@@ -95,6 +95,15 @@ def test_effective_priority_rides_the_row_by_uid():
         "effective_priority"] is None
 
 
+def test_effective_priority_rides_a_mk1_born_row_by_sample_id():
+    """A sample born in Mk1 has no external uid; its priority is keyed by sample id."""
+    eff = {"key": "expedited", "rank": 20, "source_level": "order", "source_id": "WP-1"}
+    row = build([sample(1, "P-5014")], {1: {"HPLC-PUR": "verified"}},
+                priorities={"P-5014": "expedited"}, effective_priorities={"P-5014": eff})[0]
+    assert row["effective_priority"] == eff
+    assert row["priority"] == "expedited"
+
+
 def test_strip_identity_suffix():
     assert strip_identity_suffix("Somatropin - Identity (HPLC)") == "Somatropin"
     assert strip_identity_suffix("BPC-157") == "BPC-157"

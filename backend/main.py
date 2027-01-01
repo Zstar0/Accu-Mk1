@@ -12147,11 +12147,12 @@ def _load_ready_to_publish_inputs(db: Session) -> dict:
     # is only written at SENAITE ingest, so it disagreed with every other page
     # once anyone set a priority in Mk1. `priorities` keeps the legacy
     # three-value string for sort_key; `effective_priorities` feeds the glyph.
-    from priority.service import legacy_priority_string, load_effective_for_uids
-    uids = [s.external_uid for s in samples if s.external_uid]
-    effective = load_effective_for_uids(db, uids) if uids else {}
-    priorities: dict[str, str] = {u: legacy_priority_string(e) for u, e in effective.items()}
-    effective_priorities: dict[str, dict] = {u: e.as_dict() for u, e in effective.items()}
+    # Resolved by pk, not external uid: a sample born in Mk1 has no uid.
+    from priority.service import legacy_priority_string, load_effective_safe
+    by_pk, _ = load_effective_safe(db, sample_pks=candidate_pks)
+    effective = {s.priority_id: by_pk[s.pk] for s in samples if s.pk in by_pk}
+    priorities: dict[str, str] = {k: legacy_priority_string(e) for k, e in effective.items()}
+    effective_priorities: dict[str, dict] = {k: e.as_dict() for k, e in effective.items()}
 
     tiers = [
         RtpTierIn(id=t.id, name=t.name, target_minutes=t.target_minutes, is_default=bool(t.is_default),

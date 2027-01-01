@@ -143,3 +143,43 @@ def test_flag_title_is_masked_on_a_view_scoped_anchor():
     assert title(SimpleNamespace(entity_type="board_node", title="Hold: legal review")) == "Restricted"
     assert title(SimpleNamespace(entity_type="sample", title="Hold: waiting")) == "Hold: waiting"
     assert title(SimpleNamespace(entity_type=None, title=None)) == ""
+
+
+def test_loader_resolves_priority_for_mk1_born_and_senaite_samples(db_session):
+    """Runs the real loader. A sample born in Mk1 has no external uid, and a
+    lookup by uid used to drop its priority (2026-12-31)."""
+    from models import LimsOrder, LimsSample, Priority
+    from priority.service import invalidate_priority_cache
+    from ready_to_publish import build_ready_rows
+
+    invalidate_priority_cache()
+    db_session.add_all([
+        Priority(key="default", name="Default", rank=0, icon="minus", color="zinc",
+                 pulse=False, is_default=True, is_active=True),
+        Priority(key="expedited", name="Expedited", rank=20, icon="chevrons-up", color="red",
+                 pulse=True, is_default=False, is_active=True),
+    ])
+    db_session.flush()
+    db_session.add_all([
+        LimsOrder(wp_order_id=9001, order_number="WP-9001", priority_key="expedited"),
+        LimsOrder(wp_order_id=9002, order_number="WP-9002"),
+        LimsSample(sample_id="P-5014", external_lims_system="mk1", client_order_number="WP-9001",
+                   status="verified"),
+        LimsSample(sample_id="P-0900", external_lims_uid="uid-900", client_order_number="WP-9001",
+                   status="verified"),
+        LimsSample(sample_id="P-5015", external_lims_system="mk1", client_order_number="WP-9002",
+                   status="verified"),
+    ])
+    db_session.flush()
+    try:
+        inputs = main_module._load_ready_to_publish_inputs(db_session)
+    finally:
+        invalidate_priority_cache()
+    rows = {r["sample_id"]: r for r in build_ready_rows(
+        **inputs, now=datetime(2026, 12, 31, 18, 0), include_unready=True)}
+    from_order = {"key": "expedited", "rank": 20, "source_level": "order", "source_id": "WP-9001"}
+    for sid in ("P-5014", "P-0900"):
+        assert rows[sid]["effective_priority"] == from_order
+        assert rows[sid]["priority"] == "expedited"
+    assert rows["P-5015"]["effective_priority"]["source_level"] == "default"
+    assert rows["P-5015"]["priority"] == "normal"

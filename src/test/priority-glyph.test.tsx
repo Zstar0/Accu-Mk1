@@ -132,6 +132,26 @@ describe('PriorityGlyph', () => {
     expect(el.className).toContain('bg-amber-500/10')
     expect(el.className).not.toContain('animate-pulse')
   })
+  it('showLabel prints the name and lets the icon-sized box grow', async () => {
+    wrap(
+      <PriorityGlyph
+        priority={{
+          key: 'expedited',
+          rank: 20,
+          source_level: 'order',
+          source_id: '3291',
+        }}
+        size="card"
+        showLabel
+      />
+    )
+    const el = await screen.findByRole('img', {
+      name: 'Expedited via order 3291',
+    })
+    expect(el).toHaveTextContent('Expedited')
+    expect(el).toHaveClass('w-auto')
+    expect(el).not.toHaveClass('w-[22px]')
+  })
   it('sample-level priority reads "via sample" and header size uses the w-7 box', async () => {
     wrap(
       <PriorityGlyph
